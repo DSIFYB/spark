@@ -328,8 +328,7 @@ internal class GenerationBackend(
     val startWorkspaceTask:(WorkTask)->Boolean={false},
     val generateImage:((SparkImageSettings,String,ApiCall)->GeneratedChatImage)?=null,
     val discardImage:(GeneratedChatImage)->Unit={},
-    val confirmImageReference:(SparkImageTarget,ApiCall)->Boolean={_,_->false},
-    val generateImageVariant:((SparkImageSettings,String,SparkImageTarget,ApiCall)->GeneratedChatImage)?=null
+    val editImage:((SparkImageSettings,String,SparkImageTarget,ApiCall)->GeneratedChatImage)?=null
 )
 
 internal object GenerationRunner {
@@ -534,6 +533,57 @@ internal object GenerationRunner {
                 req.modeInstruction!=null||req.researchMode!=ResearchMode.OFF||req.messages.any{it.attachments.isNotEmpty()}))
                 throw GenerationScopeFailure("Временный чат не использует файлы, инструменты личной памяти и инструкции проекта.")
 
+            // The Send preflight uses exactly this resolver. An unambiguous
+            // edit is an explicitly authorized image operation, not a chat
+            // model tool round. No history consent or chat key is required.
+            val imageFollowup=SparkImageIntent.forTurn(req.thread,req.messages)
+            if(imageFollowup!=null){
+                if(!req.consumeDraft)throw PrepFailure("Для новой правки изображения отправь отдельное сообщение. Запрос не повторён.")
+                if(imageFollowup.issue==SparkImageIntent.FollowupIssue.SECRET)
+                    throw PrepFailure("Удали из описания ключ или пароль. Изображение не отправлено.")
+                val documentScope=DocumentTurnScope.resolve(req.messages,backend.documentAccess!=null,req.researchMode)
+                val imageMode=req.imageSettings?.takeIf{it.enabled&&it.hasKey&&it.model.supportsEdit}
+                val target=imageFollowup.target
+                val brief=imageFollowup.brief
+                val clarification=when{
+                    req.researchMode!=ResearchMode.OFF||req.thread.modeSelection!=null||req.modeInstruction!=null||
+                        documentScope.localOnly||documentScope.hasSelected||!ModelCalculatorTool.allowed(current!!.text)->
+                        "Отправь правку отдельно, без поиска, навыка или выбранных файлов. Изображение не изменено."
+                    imageFollowup.issue==SparkImageIntent.FollowupIssue.MIXED->"Отправь только описание правки изображения отдельным сообщением. Изображение не изменено."
+                    imageFollowup.issue==SparkImageIntent.FollowupIssue.EXACT_EDIT->"Генератор может создать изменённый вариант, но не гарантирует точное сохранение пикселей или кадрирование. Изображение не изменено."
+                    target==null->"Не удалось подтвердить, какое предыдущее изображение нужно изменить. Отправь полное новое описание."
+                    imageFollowup.issue==SparkImageIntent.FollowupIssue.DESCRIPTION||brief==null->
+                        "Уточни, что изменить на предыдущем изображении: например, добавить объекты или сделать другой вариант. Изображение не изменено."
+                    imageMode==null||backend.editImage==null->"Включи поддерживаемый генератор изображений и его отдельный ключ. Изображение не изменено."
+                    else->null
+                }
+                val key=req.config.apiKey.trim()
+                if(key.isNotBlank()&&(current!!.text.contains(key)||brief?.contains(key)==true))
+                    throw PrepFailure("Описание правки содержит ключ. Запрос не отправлен.")
+                directTool=true
+                stage="draft"
+                backend.save(req.thread)
+                val userChat=commitUser()
+                context="Правка изображения · без запроса к модели чата"
+                if(clarification!=null){
+                    collected.append(clarification)
+                    finalCompleted=true
+                    ledger.publish(job,userChat,collected.toString(),context,true)
+                    return
+                }
+                job.call.check()
+                stage="image"
+                progress("Создаю изображение")
+                assistantCreatedAt=backend.nowMillis()
+                val made=checkNotNull(backend.editImage)(checkNotNull(imageMode),checkNotNull(brief),checkNotNull(target),job.call)
+                generatedImage=made
+                if(validatedGeneratedImage(made)==null)throw PrepFailure("Не удалось подтвердить изменённое изображение.")
+                job.call.check()
+                collected.append("Вариант с правкой готов. Исходное изображение сохранено; генератор может изменить отдельные детали.")
+                finalCompleted=true
+                return
+            }
+
             // Same complete-command grammar as the Send preflight. There is
             // no provider consent/key requirement for this exact local case.
             // Never consult old messages or bypass explicit research/skill.
@@ -698,14 +748,9 @@ internal object GenerationRunner {
             }
             val latestText=current?.text.orEmpty()
             val imageSettings=req.imageSettings?.takeIf{it.enabled&&it.hasKey}
-            val imageFollowup=if(!req.thread.temporary&&current?.attachments?.isEmpty()==true&&
-                req.messages.getOrNull(req.messages.lastIndex-1)?.generatedImage!=null)
-                SparkImageIntent.followup(req.thread.id,req.messages.subList(0,req.messages.lastIndex),latestText) else null
-            val imageBrief=if(!req.thread.temporary&&current?.attachments?.isEmpty()==true){
-                if(imageFollowup!=null)imageFollowup.brief else SparkImageIntent.brief(latestText)
-            }else null
-            if(!req.consumeDraft&&(imageFollowup!=null||imageBrief!=null&&
-                (imageSettings!=null||req.thread.messages.any{it.generatedImage!=null&&it.createdAt>=current!!.createdAt})))
+            val imageBrief=if(!req.thread.temporary&&current?.attachments?.isEmpty()==true)SparkImageIntent.brief(latestText) else null
+            if(!req.consumeDraft&&imageBrief!=null&&
+                (imageSettings!=null||req.thread.messages.any{it.generatedImage!=null&&it.createdAt>=current!!.createdAt}))
                 throw PrepFailure("Для новой генерации изображения отправь отдельное сообщение. Платный запрос не повторён.")
             val preferWorkspace=backend.prepareWorkspaceTask!=null&&UnifiedWorkspaceDispatch.authorized(req)&&
                 UnifiedWorkspaceDispatch.prefersWorkspaceOverArtifact(latestText)
@@ -777,34 +822,11 @@ internal object GenerationRunner {
             val toolAllowed=ModelCalculatorTool.allowed(latestText)
             val imageTurnScope=req.consumeDraft&&!req.thread.temporary&&current?.attachments?.isEmpty()==true&&toolAllowed&&
                 !documentTurn.localOnly&&!documentTurn.hasSelected&&artifactIntent==null&&pageIntent==null&&selectedResearchMode==ResearchMode.OFF
-            val imageScope=imageSettings!=null&&backend.generateImage!=null&&req.modelDirectedTools&&imageTurnScope&&
-                (imageFollowup==null||backend.generateImageVariant!=null)
-            val followup=imageFollowup?.takeIf{imageTurnScope}
-            if(followup!=null){
-                if(followup.issue==SparkImageIntent.FollowupIssue.SECRET)
-                    throw PrepFailure("Удали из описания ключ или пароль. Запрос не отправлен.")
-                if(!backend.confirmImageReference(followup.target,job.call))
-                    throw PrepFailure("Не удалось подтвердить предыдущий PNG. Отправь полное новое описание; запрос генерации не отправлен.")
-                val clarification=when{
-                    followup.issue==SparkImageIntent.FollowupIssue.EXACT_EDIT->"Точное редактирование исходного PNG недоступно. Могу создать новый вариант по описанию: отправь новое полное описание."
-                    followup.issue==SparkImageIntent.FollowupIssue.DESCRIPTION->"Что должно измениться в новом варианте изображения? Отправь полное описание; исходный PNG не изменён."
-                    !imageScope->"Для нового варианта включи генератор изображений и подключи модель чата. Исходный PNG не изменён."
-                    else->null
-                }
-                if(clarification!=null){
-                    directTool=true
-                    val userChat=commitUser()
-                    collected.append(clarification)
-                    context="Уточнение варианта изображения · без запроса к модели"
-                    finalCompleted=true
-                    ledger.publish(job,userChat,collected.toString(),context,true)
-                    return
-                }
-            }
+            val imageScope=imageSettings!=null&&backend.generateImage!=null&&req.modelDirectedTools&&imageTurnScope
             if(imageScope&&SparkImageIntent.sensitiveBrief(latestText))
                 throw PrepFailure("Удали из описания ключ или пароль. Запрос не отправлен.")
             val imageEnabled=imageScope&&imageBrief!=null
-            if(imageScope&&imageFollowup==null&&SparkImageIntent.needsBrief(latestText)){
+            if(imageScope&&SparkImageIntent.needsBrief(latestText)){
                 directTool=true
                 job.call.check()
                 stage="commit"
@@ -928,14 +950,7 @@ internal object GenerationRunner {
                 // A new paid raster request is self-contained. In particular,
                 // no visual code instructions, prior attachments or Work context.
                 if(imageEnabled){
-                    // The chat model only dispatches the argument-free tool.
-                    // Previous user descriptions remain local until the
-                    // isolated generator receives the authorized bounded brief.
-                    val single=checkNotNull(current).let{message->if(followup!=null)
-                        message.copy(text=if(latestText.any{it in 'А'..'я'||it=='ё'||it=='Ё'})
-                            "Создай новый вариант изображения по подтверждённому предыдущему описанию и уточнению: $latestText"
-                        else "Generate a fresh image variation from the confirmed previous description and this change: $latestText") else message}
-                    return ContextBuilder.build(listOf(single),modelSettings().copy(systemPrompt=""),"")
+                    return ContextBuilder.build(listOf(checkNotNull(current)),modelSettings().copy(systemPrompt=""),"")
                 }
                 // Preserve the previous explicit standalone calculator route's privacy:
                 // no unrelated conversation, memory or local system/project notes.
@@ -1497,19 +1512,14 @@ internal object GenerationRunner {
                                     job.call.check()
                                     stage="image"
                                     progress("Создаю изображение")
-                                    // Variant dispatch has its own service boundary: reverify the exact
-                                    // durable reference immediately before opening the generator.
-                                    val made=if(followup==null)checkNotNull(backend.generateImage)(checkNotNull(imageSettings),checkNotNull(imageBrief),job.call)
-                                        else checkNotNull(backend.generateImageVariant)(checkNotNull(imageSettings),checkNotNull(imageBrief),followup.target,job.call)
+                                    val made=checkNotNull(backend.generateImage)(checkNotNull(imageSettings),checkNotNull(imageBrief),job.call)
                                     generatedImage=made
                                     if(validatedGeneratedImage(made)==null)throw PrepFailure("Не удалось подтвердить изображение.")
                                     job.call.check()
                                     // The typed receipt is the answer. No extra chat round,
                                     // second image POST, or fake provider Markdown link.
                                     answerEvidence=emptyList();answerCitations=emptyMap()
-                                    collected.setLength(0);collected.append(if(followup==null)"Изображение готово."
-                                        else if(latestText.any{it in 'А'..'я'||it=='ё'||it=='Ё'})"Новый вариант по описанию готов. Исходный PNG не редактировался."
-                                        else "A new image variation is ready. The original PNG was not edited.")
+                                    collected.setLength(0);collected.append("Изображение готово.")
                                     finalCompleted=true
                                     return
                                 }

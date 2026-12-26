@@ -6127,6 +6127,10 @@ class MainActivity : Activity() {
         val chat=active?.takeUnless{it.temporary}?:return false
         val latest=messages.lastOrNull()?.takeIf{it.role=="user"&&it.attachments.isEmpty()}?:return false
         val mode=if(consumeDraft)researchModeNext else ResearchMode.OFF
+        // Recognized contextual edits and their local clarifications need no
+        // chat-provider connection or consent. The worker refuses conflicts
+        // with armed research/skills before sending any image bytes.
+        if(SparkImageIntent.forTurn(chat,messages)!=null)return true
         if(mode==ResearchMode.DEEP)return false
         if(mode==ResearchMode.OFF&&isolatedAgentAction(chat,messages,consumeDraft))return true
         if(OptionalNativeChart.onRequest(messages){LocalAffineChart.forTurn(chat,messages,mode)}!=null)return true

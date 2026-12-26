@@ -22,8 +22,8 @@ internal fun validatedGeneratedImage(value:GeneratedChatImage?):GeneratedChatIma
     value?.takeIf{validLocalId(it.id)&&SparkImagePng.validDimensions(it.width,it.height)&&
         it.sizeBytes in 45..SparkImagePng.MAX_BYTES&&it.sha256.length==64&&it.sha256.all{c->c in '0'..'9'||c in 'a'..'f'}}
 
-internal enum class SparkImageModel(val id:String,val label:String){
-    SUNBURST("gpt-image-2.5-sunburst","GPT Image 2.5 Sunburst");
+internal enum class SparkImageModel(val id:String,val label:String,val supportsEdit:Boolean=false){
+    SUNBURST("gpt-image-2.5-sunburst","GPT Image 2.5 Sunburst",true);
     companion object{
         fun fromId(id:Any?)=entries.firstOrNull{it.id==id}
     }
@@ -33,9 +33,9 @@ internal class SparkImageConnection(val model:SparkImageModel,val apiKey:String)
     override fun toString()="SparkImageConnection(<redacted>)"
 }
 
-/** Explicit, latest-turn-only raster requests. Preserve SVGs, diagrams, plots,
- * widgets, and UI code on the existing renderer path. No inference from history,
- * tools, quoted examples, files, or model-rewritten descriptions. */
+/** Fresh raster commands and explicitly scoped edits are distinct operations.
+ * SVG/diagrams/widgets/code keep their existing routes. No arbitrary history,
+ * files, tools, quoted examples or model-written instructions authorize an edit. */
 internal object SparkImageIntent {
     const val MAX_PROMPT_CHARS=1600
     private const val DRAW="""(?:нарис(?:уй(?:те)?|овать)|изобраз(?:и(?:те)?|ить)|draw|illustrate)"""
@@ -76,75 +76,173 @@ internal object SparkImageIntent {
         val match=action.find(raw)?:return false
         return implicit.matches(detail(raw,match).replaceFirst(visualPrefix,"").trim())&&scoped(raw)
     }
-    /** A follow-up licenses a fresh descriptive generation, not an edit of PNG bytes.
-     * Only an adjacent, typed receipt may supply context; the worker independently
-     * confirms its durable owner and exact local bytes both before model and POST. */
-    internal enum class FollowupIssue { DESCRIPTION, EXACT_EDIT, SECRET }
-    internal data class Followup(val target:SparkImageTarget,val brief:String?,val issue:FollowupIssue?)
-    private enum class FollowupKind { VARIANT, DESCRIPTION, EXACT_EDIT, SECRET }
+    /** A current explicit edit permits one source PNG, not future vision access. */
+    internal enum class FollowupIssue { DESCRIPTION, EXACT_EDIT, SECRET, MIXED }
+    internal data class Followup(val target:SparkImageTarget?,val brief:String?,val issue:FollowupIssue?)
+    private enum class FollowupKind { VARIANT, DESCRIPTION, EXACT_EDIT, SECRET, MIXED }
+    private const val MAX_IMAGE_PAIRS=6
     private const val COUNT="""(?:[1-9][0-9]?|одн[ауо]|одного|дв[ае]|двух|три|тр[её]х|четыре|четыр[её]х|пять|шесть|семь|восемь|девять|десять|one|two|three|four|five|six|seven|eight|nine|ten)"""
     private const val SUBJECT="""[\p{L}\p{M}][\p{L}\p{M} -]{0,62}"""
     private val quantityChange=Regex("""(?iu)^$PREFIX(?:(?:теперь[ ,]+)?(?:сделай(?:те)?[ ,]+(?:так[ ,]+)?(?:чтобы[ ,]+)?|пусть[ ,]+)(?:их|(?:этих|таких)\s+$SUBJECT)\s+(?:было|будет|стало)\s+$COUNT|(?:сделай(?:те)?|нарисуй(?:те)?)\s+(?:их\s+$COUNT|$COUNT\s+(?:этих|таких)(?:\s+$SUBJECT)?)|(?:добавь(?:те)?|убери(?:те)?)\s+(?:ещ[её]\s+$COUNT|$COUNT\s+(?:из них|таких(?:\s+$SUBJECT)?))|make\s+(?:there\s+be\s+)?$COUNT\s+(?:of them|like these))[ \t.!?…]*$""")
-    private val visualChange=Regex("""(?iu)^$PREFIX(?:(?:сделай(?:те)?|измени(?:те)?|поменяй(?:те)?|замени(?:те)?)\s+(?:на\s+(?:картинке|изображении)\s+)?(?:фон|цвет|одежду|позу|освещение|стиль|композицию|выражение лица|(?:эту|ту)\s+картинку|(?:это|то)\s+изображение)(?![\p{L}\p{M}])\s+\S|(?:сделай(?:те)?[ ,]+(?:чтобы[ ,]+)?|пусть[ ,]+)(?:она|он|они)\s+(?:держ\p{L}*|сид\p{L}*|сто\p{L}*|смотр\p{L}*|был\p{L}*|нос\p{L}*)\b|(?:добавь(?:те)?|убери(?:те)?)\s+.{1,160}\s+(?:на|с|из)\s+(?:картинк\p{L}*|изображени\p{L}*)\b|(?:change|make)\s+(?:the\s+)?(?:background|color|lighting|style)\s+\S)""")
-    private val pronounVisual=Regex("""(?iu)^$PREFIX(?:сделай(?:те)?|нарисуй(?:те)?)\s+(?:е[её]|его|их)\s+(?:в\s+.{1,60}(?:платье|футболке|костюме|одежде|шапке|очках|куртке)\b|(?:более\s+)?(?:светл\p{L}*|темн\p{L}*|ярк\p{L}*|светлее|темнее|ярче|реалист\p{L}*|мультяш\p{L}*|цветн\p{L}*|ч[её]рно-бел\p{L}*|крупнее|меньше|больше)\b)""")
+    private val visualChange=Regex("""(?iu)^$PREFIX(?:(?:сделай(?:те)?|измени(?:те)?|поменяй(?:те)?|замени(?:те)?)\s+(?:на\s+(?:картинке|изображении)\s+)?(?:фон|цвет|одежду|позу|освещение|стиль|композицию|выражение лица|(?:эту|ту)\s+картинку|(?:это|то)\s+изображение)(?![\p{L}\p{M}])\s+\S|(?:сделай(?:те)?[ ,]+(?:чтобы[ ,]+)?|пусть[ ,]+)(?:она|он|они)\s+(?:держ\p{L}*|сид\p{L}*|сто\p{L}*|смотр\p{L}*|нос\p{L}*)\b|(?:добавь(?:те)?|убери(?:те)?)\s+.{1,160}\s+(?:на|с|из)\s+(?:картинк\p{L}*|изображени\p{L}*)\b|(?:change|make)\s+(?:the\s+)?(?:background|color|lighting|style)\s+\S)""")
+    private val pronounVisual=Regex("""(?iu)^$PREFIX(?:сделай(?:те)?|нарисуй(?:те)?)\s+(?:е[её]|его|их)\s+(?:в\s+.{1,60}(?:плать\p{L}*|футболк\p{L}*|костюм\p{L}*|одежд\p{L}*|шапк\p{L}*|очк\p{L}*|куртк\p{L}*|шляп\p{L}*|юбк\p{L}*|пижам\p{L}*|брюк\p{L}*)\b|(?:более\s+)?(?:светл\p{L}*|темн\p{L}*|ярк\p{L}*|светлее|темнее|ярче|реалист\p{L}*|мультяш\p{L}*|цветн\p{L}*|ч[её]рно-бел\p{L}*|крупнее|меньше|больше)\b)""")
     // Do not turn a second sentence, unrelated upload/share/search command,
     // or a generic nonvisual pronoun request into an extra image operation.
     private val mixedFollowup=Regex("""(?iu)(?:[.!?;]\s+\S|[\r\n]|\s+(?:и|and|затем|потом|then|после этого)\s+(?:отправь|пошли|покажи|пришли|выгрузи|скачай|опубликуй|переведи|расскажи|ответь|выполни|запусти|настрой|проверь|запиши|send|share|export|download|publish|translate|explain|run|execute|save)\b)""")
     private val repeatVariant=Regex("""(?iu)^$PREFIX(?:(?:(?:нарисуй(?:те)?|сделай(?:те)?|создай(?:те)?)\s+(?:ещ[её]\s+(?:одн[оау]|один)\s+)?|ещ[её]\s+(?:одн[оау]|один)\s+)(?:такую же|такой же|такое же|такой же вариант)|another one like this|another one like that|one more like this)[ \t.!?…]*$""")
     private val unclearFollowup=Regex("""(?iu)^$PREFIX(?:ещ[её]|переделай(?:те)?|измени(?:те)?(?:\s+(?:е[её]|его|это|эту картинку|это изображение))?|сделай(?:те)?\s+это|такую же|такой же|такое же|make\s+it\s+different|another one)[ \t.!?…]*$""")
-    private val exactEdit=Regex("""(?iu)^$PREFIX(?:обрежь|кадрируй|поверни|отредактируй\s+(?:исходн\p{L}*|оригинал)|не\s+(?:меняй|изменяй)\s+(?:лицо|остальное|пиксели|ничего)|(?:сохрани|оставь)\s+(?:лицо|то же лицо|остальное|исходн\p{L}*\s+пиксели)|crop|rotate|edit\s+(?:the\s+)?original)(?![\p{L}\p{M}])""")
-    private val exactConstraint=Regex("""(?iu)(?:точно\s+(?:тот же|та же|то же|такой же|такая же|такое же)|без\s+изменени\p{L}*|не\s+(?:меняй|изменяй)\s+(?:лицо|остальное|пиксели|ничего)|(?:сохрани|оставь)\s+(?:лицо|то же лицо|остальное|вс[её] остальное|исходн\p{L}*\s+пиксели)|лицо\s+не\s+(?:меняй|изменяй)|pixel[- ]perfect|keep\s+(?:the\s+)?(?:same face|everything else)\s+exactly)""")
-    private val unrelatedChange=Regex("""(?iu)(?<![\p{L}\p{M}])(?:сайт\p{L}*|приложени\p{L}*|файл\p{L}*|документ\p{L}*|код|текст\p{L}*|таблиц\p{L}*|расч[её]т\p{L}*|расписани\p{L}*|конспект\p{L}*|перевод\p{L}*|презентаци\p{L}*|рассказ\p{L}*|истори\p{L}*|переписк\p{L}*|почт\p{L}*|памят\p{L}*|контакт\p{L}*|письм\p{L}*|сообщени\p{L}*|настройк\p{L}*|website|app|document|spreadsheet|code|story)(?![\p{L}\p{M}])""")
-    private fun followupKind(raw:String):FollowupKind? {
-        if(raw.length !in 2..MAX_PROMPT_CHARS||raw.none{it.isLetterOrDigit()}||
-            raw.any{(it.isISOControl()&&it !in "\r\n\t")||Character.getType(it)==Character.FORMAT.toInt()})return null
-        if(nonRaster.containsMatchIn(raw)||combined.containsMatchIn(raw)||mixedFollowup.containsMatchIn(raw.trimEnd(' ','.','!','?','…'))||
-            unsafe.containsMatchIn(raw)||deny.containsMatchIn(raw)||unrelatedChange.containsMatchIn(raw))return null
-        val result=when{
-            exactEdit.containsMatchIn(raw)->FollowupKind.EXACT_EDIT
-            quantityChange.matches(raw)||visualChange.containsMatchIn(raw)||pronounVisual.containsMatchIn(raw)||repeatVariant.matches(raw)->
-                if(exactConstraint.containsMatchIn(raw))FollowupKind.EXACT_EDIT else FollowupKind.VARIANT
-            unclearFollowup.matches(raw)->FollowupKind.DESCRIPTION
-            else->return null
-        }
-        return if(sensitive.containsMatchIn(raw))FollowupKind.SECRET else result
+    // A natural request to keep the scene/face while changing clothes is
+    // generative editing. Pixel-exact geometry/preservation is not promised.
+    private val exactEdit=Regex("""(?iu)^$PREFIX(?:обрежь|кадрируй|поверни|crop|rotate)(?![\p{L}\p{M}])""")
+    private val exactConstraint=Regex("""(?iu)(?:пиксел\p{L}*\s+в\s+пиксел\p{L}*|побитно|без\s+изменения\s+пиксел\p{L}*|pixel[- ]perfect|identical\s+pixels)""")
+    private val preserveClause=Regex("""(?iu)^$PREFIX(?:оставь(?:те)?|сохрани(?:те)?|keep|leave)\s+(?:(?:вс[её]|остальн\p{L}*|сцену|композицию|лицо|лица|персонаж\p{L}*|ракурс|everything(?:\s+else)?|the\s+scene)\s+)?(?:так\s*же|как\s+(?:есть|было|на\s+(?:этой|той|предыдущей|исходной)\s+(?:картинке|иллюстрации|фотографии)|на\s+(?:этом|том|предыдущем|исходном)\s+изображении)|без\s+изменени\p{L}*|неизменн\p{L}*|the\s+same|unchanged)(?:\s+[\p{L}\p{M} -]{1,50})?(?:\s*,\s*(?:(?:но|только|кроме|but|except)\s+)?|\s+(?:но|только|кроме|but|except)\s+)(.+)$""")
+    private val explicitImageReference=Regex("""(?iu)(?:на\s+(?:этой|той|предыдущей|исходной)\s+(?:картинке|иллюстрации|фотографии)|на\s+(?:этом|том|предыдущем|исходном)\s+изображении)""")
+    private val explicitObjectChange=Regex("""(?iu)^$PREFIX(?:добавь(?:те)?|убери(?:те)?|замени(?:те)?|add|remove|replace)\s+[^;\r\n]{2,160}[.!?…]*$""")
+    private val preserveOnly=Regex("""(?iu)^$PREFIX(?:(?:оставь(?:те)?|сохрани(?:те)?)\s+(?:вс[её]|остальн\p{L}*|лицо|лица|сцену|композицию|так\s*же|как есть)(?:\s+(?:так\s*же|как есть|без\s+изменени\p{L}*))?|не\s+(?:меняй|изменяй)\s+(?:лицо|остальное|ничего)(?:[, ]+кроме\s+\p{L}+)?)[ \t.!?…]*$""")
+    private val contextWord=Regex("""(?iu)^(?:а\s+)?(?:теперь|потом|но|только|now|instead)\s+""")
+    private val relativeDraw=Regex("""(?iu)^(?:оставь|сохрани|так\s*же|то\s+же|тех\s+же|ту\s+же|того\s+же|этих|их|е[её]|его|переделай|измени|отредактируй|keep|same|them)(?![\p{L}\p{M}])""")
+    private val relativeSame=Regex("""(?iu)^(?:тех\s+же|ту\s+же|того\s+же|этих)\s+.{1,80}\s+(?:в|без|с|на)\s+\S""")
+    private val clothing=Regex("""(?iu)^(?:(?:пусть|чтобы)\s+(?:(?:она|он|они)\s+)?(?:(?:был\p{L}*|буд\p{L}*)\s+)?|(?:она|он|они)\s+(?:буд\p{L}*|был\p{L}*)\s+)?(?:в|без)\s+(?:[\p{L}\p{M}-]+\s+){0,5}(?:шляп\p{L}*|юбк\p{L}*|плать\p{L}*|пижам\p{L}*|костюм\p{L}*|брюк\p{L}*|джинс\p{L}*|шорт\p{L}*|футболк\p{L}*|рубашк\p{L}*|куртк\p{L}*|пальто|перчат\p{L}*|одежд\p{L}*|очк\p{L}*|шапк\p{L}*|кепк\p{L}*|платк\p{L}*|обув\p{L}*|ботин\p{L}*|акварел\p{L}*|мультяшн\p{L}*|реалистичн\p{L}*|стил\p{L}*)(?![\p{L}\p{M}])""")
+    // An explicitly relative phrase may introduce arbitrary visual subjects,
+    // adjectives or clothing, not a closed list of nouns. The imperative/visual
+    // referent is the authorization; unrelated/mixed/sensitive guards still apply.
+    private val relativeClause=Regex("""(?iu)^(?:(?:пусть|чтобы)\s+(?:(?:она|он|они|оно)\s+)?(?:буд\p{L}*|был\p{L}*|стал\p{L}*|держ\p{L}*|нос\p{L}*|сид\p{L}*|смотр\p{L}*)\s+\S|(?:в|на|без)\s+[\p{L}\p{M}][^;\r\n]{1,160}|(?:сделай(?:те)?|замени(?:те)?|поменяй(?:те)?|добавь(?:те)?|убери(?:те)?|make|change|replace|add|remove)\s+[^;\r\n]{2,160})""")
+    private val genericChangeStart=Regex("""(?iu)^(?:сделай|замени|поменяй|добавь|убери|make|change|replace|add|remove)(?![\p{L}\p{M}])""")
+    // Relative language/deadline-only turns are ordinary text/tasks, not
+    // permission to send a PNG. A draw/preserve prefix with these still asks
+    // for a local clarification rather than silently paying for new generation.
+    private val languageOnly=Regex("""(?iu)^(?:(?:а\s+)?(?:теперь|тогда|сейчас|now|instead)\s+)?(?:на\s+(?:английск|русск|китайск|испанск|французск|немецк|японск|корейск|итальянск|арабск|турецк|португальск|украинск|казахск|польск|хинди)[\p{L}\p{M}]*(?:\s+языке)?|на\s+[\p{L}\p{M}-]{2,30}\s+языке|in\s+(?:english|russian|chinese|spanish|french|german|japanese|korean|italian|arabic|turkish))[ \t.!?…]*$""")
+    private val temporalOnly=Regex("""(?iu)^(?:(?:а\s+)?(?:теперь|тогда|сейчас|потом|now|instead)\s+)?(?:на|в|к|до|through|on|at)\s+(?:завтра|сегодня|послезавтра|понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье|\d{1,2}:\d{2}|tomorrow|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday)[ \t.!?…]*$""")
+    private val deadlineOnly=Regex("""(?iu)(?:готов|сделан|закончен|выполнен)\p{L}*\s+(?:к\s+|до\s+|через\s+|(?:завтра|сегодня)(?![\p{L}\p{M}])|в\s+(?:понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье)(?![\p{L}\p{M}]))""")
+    private val nonVisualAction=Regex("""(?iu)(?<![\p{L}\p{M}])(?:оплати|купи|закажи|позвони|забронируй|перешли|отправь|публикуй|скачай|переведи|напиши|объясни|посчитай|найди|расскажи|ответь|выполни|запусти|сохрани\s+в|purchase|buy|pay|send|call|book|download|publish|translate|explain|calculate|search|execute)(?![\p{L}\p{M}])""")
+    private val namedVisual=Regex("""(?iu)^(?:(?:пусть|чтобы)\s+)?(?:фон|освещение|цвет|одежда|поза|композиция|стиль|выражение лица)\s+(?:(?:был\p{L}*|буд\p{L}*|стан\p{L}*)\s+)?\S""")
+    private val imageEdit=Regex("""(?iu)^$PREFIX(?:отредактируй(?:те)?|измени(?:те)?|переделай(?:те)?|edit|change)\s+(?:(?:эту|ту|это|то|исходн\p{L}*|предыдущ\p{L}*|the|this|previous|original)\s+)?$IMAGE(?![\p{L}\p{M}])(?:[\s,:—-]+(.+))?$""")
+    private val countUnclear=Regex("""(?iu)^${PREFIX}ещ[её]\s+$COUNT(?:\s+таких)?[ \t.!?…]*$""")
+    private val unrelatedChange=Regex("""(?iu)(?<![\p{L}\p{M}])(?:сайт\p{L}*|приложени\p{L}*|файл\p{L}*|документ\p{L}*|код|текст\p{L}*|таблиц\p{L}*|расч[её]т\p{L}*|расписани\p{L}*|конспект\p{L}*|перевод\p{L}*|презентаци\p{L}*|рассказ\p{L}*|истори\p{L}*|переписк\p{L}*|почт\p{L}*|памят\p{L}*|контакт\p{L}*|письм\p{L}*|сообщени\p{L}*|настройк\p{L}*|чат\p{L}*|интерфейс\p{L}*|расписани\p{L}*|задач\p{L}*|напоминани\p{L}*|календар\p{L}*|будильник\p{L}*|таймер\p{L}*|событи\p{L}*|заметк\p{L}*|домашн\p{L}*|упражнени\p{L}*|заказ\p{L}*|рубл\p{L}*|доллар\p{L}*|стоимост\p{L}*|цена|pdf|docx|apk|website|app|document|spreadsheet|code|story)(?![\p{L}\p{M}])""")
+    private fun visualClause(raw:String):Boolean {
+        val phrase=raw.trim()
+        return quantityChange.matches(phrase)||visualChange.containsMatchIn(phrase)||pronounVisual.containsMatchIn(phrase)||
+            clothing.containsMatchIn(phrase)||namedVisual.containsMatchIn(phrase)||relativeSame.containsMatchIn(phrase)
     }
+    private fun coreKind(raw:String):FollowupKind? {
+        if(exactEdit.containsMatchIn(raw))return FollowupKind.EXACT_EDIT
+        preserveClause.find(raw)?.let{match->
+            return if(visualClause(match.groupValues[1])||relativeClause.containsMatchIn(match.groupValues[1].trim())||
+                explicitObjectChange.matches(match.groupValues[1].trim()))FollowupKind.VARIANT else FollowupKind.DESCRIPTION
+        }
+        imageEdit.find(raw)?.let{match->
+            return if(visualClause(match.groupValues[1])||relativeClause.containsMatchIn(match.groupValues[1].trim())||
+                explicitObjectChange.matches(match.groupValues[1].trim()))FollowupKind.VARIANT else FollowupKind.DESCRIPTION
+        }
+        contextWord.find(raw)?.let{match->
+            val change=raw.substring(match.range.last+1)
+            if(visualClause(change)||relativeClause.containsMatchIn(change)&&
+                !genericChangeStart.containsMatchIn(change)&&
+                !nonVisualAction.containsMatchIn(change))return FollowupKind.VARIANT
+        }
+        if(quantityChange.matches(raw)||visualChange.containsMatchIn(raw)||pronounVisual.containsMatchIn(raw)||
+            repeatVariant.matches(raw)||relativeSame.containsMatchIn(raw)||clothing.containsMatchIn(raw)||
+            raw.startsWith("пусть",ignoreCase=true)&&relativeClause.containsMatchIn(raw))return FollowupKind.VARIANT
+        if(preserveOnly.matches(raw)||unclearFollowup.matches(raw)||countUnclear.matches(raw))return FollowupKind.DESCRIPTION
+        return null
+    }
+    /** Recognize explicit draw-with-context independently of the fresh-image
+     * parser; a missing reference must never silently become new generation. */
+    private fun contextualDraw(raw:String):FollowupKind? {
+        val match=action.find(raw)?:return null
+        coreKind(raw)?.let{return it}
+        val body=detail(raw,match)
+        coreKind(body)?.let{kind->
+            if(relativeDraw.containsMatchIn(body)||contextWord.containsMatchIn(body)||countUnclear.matches(body)||repeatVariant.matches(body))return kind
+        }
+        return if(relativeDraw.containsMatchIn(body))FollowupKind.DESCRIPTION else null
+    }
+    private fun followupKind(raw:String):FollowupKind? {
+        if(raw.length !in 2..MAX_PROMPT_CHARS||raw.none{it.isLetterOrDigit()})return null
+        val result=coreKind(raw)?:contextualDraw(raw)?:return null
+        if(languageOnly.matches(raw)||temporalOnly.matches(raw)||deadlineOnly.containsMatchIn(raw))
+            return if(contextualDraw(raw)!=null||imageEdit.containsMatchIn(raw)||preserveClause.containsMatchIn(raw))FollowupKind.DESCRIPTION else null
+        if(sensitive.containsMatchIn(raw))return FollowupKind.SECRET
+        if(raw.any{it.isISOControl()||Character.getType(it)==Character.FORMAT.toInt()}||
+            nonRaster.containsMatchIn(raw)||combined.containsMatchIn(raw)||mixedFollowup.containsMatchIn(raw.trimEnd(' ','.','!','?','…'))||
+            unsafe.containsMatchIn(raw)||deny.containsMatchIn(raw)||nonVisualAction.containsMatchIn(raw))return FollowupKind.MIXED
+        if(unrelatedChange.containsMatchIn(raw))return if(contextualDraw(raw)!=null||imageEdit.containsMatchIn(raw)||preserveClause.containsMatchIn(raw))FollowupKind.MIXED else null
+        if(exactConstraint.containsMatchIn(raw))return FollowupKind.EXACT_EDIT
+        return result
+    }
+    private fun plainAnswer(answer:ChatMessage):Boolean = answer.generatedImage==null&&answer.chatArtifact==null&&
+        answer.chatArtifactBatch.isEmpty()&&answer.timerReceipt==null&&answer.alarmReceipt==null&&
+        answer.weatherCard==null&&!answer.awaitingWeatherCity&&answer.weatherSchedulePending==null&&
+        answer.routeCard==null&&answer.calculatorValue==null&&answer.webSources.isEmpty()&&!answer.boundWebEvidence&&
+        answer.researchPlan.isBlank()&&answer.awaitingArtifactFormat==null&&answer.awaitingArtifactFormats.isEmpty()&&
+        answer.generationProgress.none{it.label=="Изображение готово"}
 
-    /** Strict immediate image adjacency. Walk a short sequence of consecutive
-     * successful user/assistant image turns only, never unrelated conversation,
-     * notes, model prose, links, or attachments. Keep the latest changes last. */
+    /** Walk only verified adjacent user/assistant pairs. A plain response to an
+     * explicitly classified edit may represent an old routing failure; never use
+     * its prose, skip an unrelated turn, or treat a receipt-less answer as PNG.
+     * The nearest actual receipt is the source. Earlier pairs add only bounded
+     * user descriptions; the original visual details also reside in that PNG. */
     fun followup(owner:String,history:List<ChatMessage>,text:String):Followup? {
-        val previous=history.lastOrNull()?.takeIf{it.role=="assistant"&&it.attachments.isEmpty()}?:return null
-        val receipt=validatedGeneratedImage(previous.generatedImage)?:return null
         val raw=text.trim()
         val kind=followupKind(raw)?:return null
-        val target=SparkImageTarget.of(owner,previous.id,receipt)?:return null
-        if(kind==FollowupKind.SECRET)return Followup(target,null,FollowupIssue.SECRET)
-        if(kind==FollowupKind.EXACT_EDIT)return Followup(target,null,FollowupIssue.EXACT_EDIT)
-        if(kind==FollowupKind.DESCRIPTION)return Followup(target,null,FollowupIssue.DESCRIPTION)
+        val explicit=contextualDraw(raw)!=null||imageEdit.containsMatchIn(raw)||explicitImageReference.containsMatchIn(raw)
+        // Unlike an immediately adjacent image, crossing a receipt-less reply
+        // requires a strong current deictic reference, not a generic color/pose.
+        val strongReference=explicit||preserveClause.containsMatchIn(raw)||relativeSame.containsMatchIn(raw)
+        var target:SparkImageTarget?=null
+        var sawImage=false
+        fun unresolved(issue:FollowupIssue=FollowupIssue.DESCRIPTION):Followup? =
+            if(target!=null||sawImage||explicit)Followup(target,null,if(kind==FollowupKind.SECRET)FollowupIssue.SECRET else issue) else null
         val changes=mutableListOf(raw)
+        var origin:String?=null
         var end=history.lastIndex
-        repeat(5){
-            val answer=history.getOrNull(end)?.takeIf{it.role=="assistant"&&it.attachments.isEmpty()&&validatedGeneratedImage(it.generatedImage)!=null}
-                ?:return Followup(target,null,FollowupIssue.DESCRIPTION)
-            if(history.count{it.id==answer.id}!=1)return Followup(target,null,FollowupIssue.DESCRIPTION)
-            val user=history.getOrNull(end-1)?.takeIf{it.role=="user"&&it.attachments.isEmpty()&&validLocalId(it.id)}
-                ?:return Followup(target,null,FollowupIssue.DESCRIPTION)
-            if(history.count{it.id==user.id}!=1)return Followup(target,null,FollowupIssue.DESCRIPTION)
+        for(step in 0 until MAX_IMAGE_PAIRS){
+            val answer=history.getOrNull(end)?.takeIf{it.role=="assistant"&&it.attachments.isEmpty()&&validLocalId(it.id)}?:break
+            sawImage=sawImage||answer.generatedImage!=null
+            val user=history.getOrNull(end-1)?.takeIf{it.role=="user"&&it.attachments.isEmpty()&&validLocalId(it.id)}?:break
+            if(history.count{it.id==answer.id}!=1||history.count{it.id==user.id}!=1)return unresolved()
             val old=user.text.trim()
-            if(followupKind(old)==FollowupKind.VARIANT){
-                changes.add(old);end-=2
-            }else{
-                val origin=brief(old)?:return Followup(target,null,FollowupIssue.DESCRIPTION)
-                val russian=raw.any{it in 'А'..'я'||it=='ё'||it=='Ё'}
-                val intro=if(russian)"Новый вариант по описанию: " else "New image variation from the description: "
-                val update=if(russian)"\nУточнения пользователя (последние имеют приоритет):\n" else "\nUser changes (latest takes priority):\n"
-                val composed=intro+origin+update+changes.asReversed().joinToString("\n")
-                return if(composed.length<=MAX_PROMPT_CHARS)Followup(target,composed,null)
-                    else Followup(target,null,FollowupIssue.DESCRIPTION)
+            val oldKind=followupKind(old)
+            if(answer.generatedImage!=null){
+                val receipt=validatedGeneratedImage(answer.generatedImage)?:return unresolved()
+                if(target==null)target=SparkImageTarget.of(owner,answer.id,receipt)?:return unresolved()
+                if(oldKind!=FollowupKind.VARIANT){
+                    origin=if(oldKind==null)brief(old) else null
+                    if(origin==null)return unresolved()
+                    break
+                }
+            }else if(oldKind!=FollowupKind.VARIANT||!plainAnswer(answer)){
+                // No permission to cross a different conversation or a lost image receipt.
+                if(target==null)return unresolved()
+                break
+            }else if(target==null&&!strongReference){
+                return Followup(null,null,if(kind==FollowupKind.SECRET)FollowupIssue.SECRET else FollowupIssue.DESCRIPTION)
             }
+            if(target==null)changes.add(old)
+            end-=2
         }
-        return Followup(target,null,FollowupIssue.DESCRIPTION)
+        val source=target?:return unresolved()
+        val issue=when(kind){
+            FollowupKind.SECRET->FollowupIssue.SECRET
+            FollowupKind.EXACT_EDIT->FollowupIssue.EXACT_EDIT
+            FollowupKind.DESCRIPTION->FollowupIssue.DESCRIPTION
+            FollowupKind.MIXED->FollowupIssue.MIXED
+            else->null
+        }
+        if(issue!=null)return Followup(source,null,issue)
+        val russian=raw.any{it in 'А'..'я'||it=='ё'||it=='Ё'}
+        val intro=if(russian)"Измени предоставленный PNG. Сохрани его сцену, количество объектов, внешность и ракурс, кроме явно запрошенных изменений. Сам PNG важнее прежних описаний; не повторяй уже выполненные правки." else
+            "Edit the supplied PNG. Preserve its scene, subject count, appearance and framing except for explicitly requested changes. The PNG takes precedence over old descriptions; do not reapply completed edits."
+        val initial=origin?.let{if(russian)"\nИсходное описание (только контекст): $it" else "\nOriginal description (context only): $it"}.orEmpty()
+        val update=if(russian)"\nЗапрошенные после этого PNG правки (последние имеют приоритет):\n" else "\nChanges requested after this PNG (latest takes priority):\n"
+        val composed=intro+initial+update+changes.asReversed().joinToString("\n")
+        return if(composed.length<=MAX_PROMPT_CHARS)Followup(source,composed,null) else Followup(source,null,FollowupIssue.DESCRIPTION)
+    }
+
+    fun forTurn(chat:ChatThread,messages:List<ChatMessage>):Followup? {
+        val current=messages.lastOrNull()?.takeIf{it.role=="user"&&it.attachments.isEmpty()}?:return null
+        if(chat.temporary)return null
+        return followup(chat.id,messages.subList(0,messages.lastIndex),current.text)
     }
 
     fun brief(text:String):String? {
@@ -152,7 +250,7 @@ internal object SparkImageIntent {
         if(raw.length !in 5..MAX_PROMPT_CHARS)return null
         // Ordinary messages do not scan for the more expensive raster guards.
         val match=action.find(raw)?:return null
-        if(bare.matches(raw)||!scoped(raw))return null
+        if(bare.matches(raw)||!scoped(raw)||contextualDraw(raw)!=null)return null
         val detail=detail(raw,match)
         val prefix=visualPrefix.find(detail)
         val plain=detail.replaceFirst(visualPrefix,"").trim()
@@ -172,25 +270,31 @@ internal object SparkImageIntent {
     }
 }
 
-/** The reference is authority only to reuse a bounded user description. It
- * grants no access to image bytes by a provider. Load locally for integrity
- * and recheck the committed turn; never return the bytes to the model. */
-internal fun confirmImageFollowup(request:GenerationRequest,store:ChatStore,images:GeneratedImageStore,
-                                  target:SparkImageTarget,call:ApiCall):Boolean {
+/** At the service boundary rederive the exact edit from both the frozen
+ * request and the committed chat, then read one local PNG. These bytes are
+ * returned only to the same configured image endpoint, never the chat model. */
+internal fun loadImageReference(request:GenerationRequest,store:ChatStore,images:GeneratedImageStore,
+                               target:SparkImageTarget,brief:String,call:ApiCall):ByteArray? {
     call.check()
     return try{
-        if(!request.consumeDraft||request.thread.temporary||target.owner!=request.thread.id||
-            request.thread.messages.lastOrNull()?.id!=target.messageId)return false
-        val expected=target.receipt(request.thread)?:return false
-        val stored=store.getChat(target.owner)?.takeIf{!it.temporary&&it.projectId==request.projectScope}
-            ?:return false
-        // The worker may already have durably appended this exact new user turn.
-        if(!sameChatLineage(request.thread.messages,stored.messages)&&!sameChatLineage(request.messages,stored.messages))return false
-        if(target.receipt(stored)!=expected)return false
-        images.load(expected)
+        if(!request.consumeDraft||request.thread.temporary||target.owner!=request.thread.id||request.projectScope!=request.thread.projectId)return null
+        val current=request.messages.lastOrNull()?.takeIf{it.role=="user"&&it.attachments.isEmpty()&&it.text==request.thread.draft.trim()}?:return null
+        if(request.messages.dropLast(1)!=request.thread.messages)return null
+        val frozen=SparkImageIntent.followup(request.thread.id,request.thread.messages,current.text)
+        if(frozen?.target!=target||frozen.brief!=brief||frozen.issue!=null)return null
+        val expected=target.receipt(request.thread)?:return null
+        fun exactStored():Boolean {
+            val stored=store.getChat(target.owner)?.takeIf{!it.temporary&&it.projectId==request.projectScope}?:return false
+            if(!sameChatLineage(request.messages,stored.messages)||target.receipt(stored)!=expected)return false
+            val actual=SparkImageIntent.followup(stored.id,stored.messages.dropLast(1),current.text)
+            return actual==frozen
+        }
+        if(!exactStored())return null
+        val bytes=images.load(expected)
         call.check()
-        true
-    }catch(e:CancellationException){throw e}catch(_:Exception){false}
+        if(!exactStored())return null
+        bytes
+    }catch(e:CancellationException){throw e}catch(_:Exception){null}
 }
 
 internal class SparkImageFailure(val safeMessage:String,val code:String,val status:Int?=null):IOException(safeMessage),DiagnosticToolFailure {
@@ -204,6 +308,7 @@ internal class SparkImageFailure(val safeMessage:String,val code:String,val stat
 internal object TookenImageClient {
     const val BASE="https://tooken.club/v1"
     const val ENDPOINT="$BASE/images/generations"
+    const val EDIT_ENDPOINT="$BASE/images/edits"
     private const val DEADLINE=180_000L
     // JSON body contains one Base64-encoded PNG, not a remote image URL.
     private const val MAX_RESPONSE=(SparkImagePng.MAX_BYTES+2)/3*4+64*1024
@@ -213,11 +318,55 @@ internal object TookenImageClient {
                  open:(URL)->HttpURLConnection={it.openConnection() as HttpURLConnection}):ByteArray {
         require(brief.length in 2..SparkImageIntent.MAX_PROMPT_CHARS&&validKey(connection.apiKey)&&!brief.contains(connection.apiKey))
         val body=JSONObject().put("model",connection.model.id).put("prompt",brief).toString().toByteArray(Charsets.UTF_8)
+        return post(connection,ENDPOINT,"application/json; charset=utf-8",body.size.toLong(),parent,observeStatus,open){out,call->
+            call.check();out.write(body)
+        }
+    }
+
+    /** Documented Tooken edit contract. One verified generated PNG; no mask,
+     * URL, provider history, retry, or fallback to stateless generation. */
+    fun edit(connection:SparkImageConnection,brief:String,source:ByteArray,parent:ApiCall,
+             observeStatus:(Int)->Unit={},open:(URL)->HttpURLConnection={it.openConnection() as HttpURLConnection}):ByteArray {
+        parent.check()
+        require(connection.model.supportsEdit&&brief.length in 2..SparkImageIntent.MAX_PROMPT_CHARS&&
+            validKey(connection.apiKey)&&!brief.contains(connection.apiKey)&&SparkImagePng.inspect(source)!=null)
+        // Random boundary plus collision check on the actual binary and UTF-8
+        // fields. This is purely local; no connection opens before body validation.
+        val fields=listOf("model" to connection.model.id,"prompt" to brief,"n" to "1","size" to "auto","output_format" to "png")
+        fun contains(haystack:ByteArray,needle:ByteArray):Boolean {
+            for(i in 0..haystack.size-needle.size){
+                if(i%8192==0)parent.check()
+                if(haystack[i]==needle[0]&&needle.indices.all{haystack[i+it]==needle[it]})return true
+            }
+            return false
+        }
+        val boundary=generateSequence{"Spark-"+java.util.UUID.randomUUID().toString()}.take(4).firstOrNull{candidate->
+            val bytes=candidate.toByteArray(Charsets.US_ASCII)
+            !contains(source,bytes)&&fields.none{contains(it.second.toByteArray(Charsets.UTF_8),bytes)}
+        }?:throw SparkImageFailure("Не удалось подготовить безопасную multipart-границу. Запрос не отправлен.","rejected")
+        val head=buildString{
+            for((name,value) in fields){
+                append("--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n")
+            }
+            append("--$boundary\r\nContent-Disposition: form-data; name=\"image\"; filename=\"source.png\"\r\nContent-Type: image/png\r\n\r\n")
+        }.toByteArray(Charsets.UTF_8)
+        val tail="\r\n--$boundary--\r\n".toByteArray(Charsets.US_ASCII)
+        val length=head.size.toLong()+source.size+tail.size
+        return post(connection,EDIT_ENDPOINT,"multipart/form-data; boundary=$boundary",length,parent,observeStatus,open){out,call->
+            call.check();out.write(head)
+            var at=0
+            while(at<source.size){call.check();val n=minOf(8192,source.size-at);out.write(source,at,n);at+=n}
+            call.check();out.write(tail)
+        }
+    }
+    private fun post(connection:SparkImageConnection,endpoint:String,contentType:String,length:Long,parent:ApiCall,
+                     observeStatus:(Int)->Unit,open:(URL)->HttpURLConnection,
+                     write:(java.io.OutputStream,ApiCall)->Unit):ByteArray {
         return parent.bounded(DEADLINE).use { scope ->
             val call=scope.call
             try {
                 call.check()
-                val http=open(URL(ENDPOINT))
+                val http=open(URL(endpoint))
                 try{
                     call.attach(http)
                     http.instanceFollowRedirects=false
@@ -226,11 +375,11 @@ internal object TookenImageClient {
                     http.connectTimeout=call.timeoutCap(12_000)
                     http.readTimeout=call.timeoutCap(DEADLINE.toInt())
                     http.doOutput=true
-                    http.setFixedLengthStreamingMode(body.size)
+                    http.setFixedLengthStreamingMode(length)
                     http.setRequestProperty("Authorization","Bearer "+connection.apiKey)
-                    http.setRequestProperty("Content-Type","application/json; charset=utf-8")
+                    http.setRequestProperty("Content-Type",contentType)
                     http.setRequestProperty("Accept","application/json")
-                    http.outputStream.use{it.write(body)}
+                    http.outputStream.use{write(it,call)}
                     call.check()
                     val status=http.responseCode
                     observeStatus(status)
