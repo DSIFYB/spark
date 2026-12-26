@@ -9,7 +9,7 @@ data class WorkMutationIntent(val path:String,val beforeSha256:String?,val after
 
 internal object WorkCodingJournal {
     private val hash=Regex("[0-9a-f]{64}")
-    private val mutations=setOf("file_write","file_patch")
+    private val mutations=setOf("file_write","file_patch","files_create")
     fun valid(intent:WorkMutationIntent,tool:String):Boolean=tool in mutations&&
         CodingWorkspace.validRelativePath(intent.path)&&
         intent.beforeSha256?.let(hash::matches)!=false&&hash.matches(intent.afterSha256)&&
@@ -23,7 +23,61 @@ internal object WorkCodingJournal {
     }
     sealed interface Preparation {
         data class Ready(val intent:WorkMutationIntent):Preparation
+        data class Batch(val intents:List<WorkMutationIntent>):Preparation
         data class Rejected(val result:CodingToolProtocol.Result):Preparation
+    }
+
+    fun validBatch(r:WorkCodingReceipt):Boolean {
+        if(r.tool!="files_create")return r.batch.isEmpty()
+        if(r.mutation!=null||r.readTarget!=null)return false
+        if(r.batch.isEmpty())return r.success!=true // rejected before dispatch
+        if(!CodingWorkspace.validBatchPaths(r.batch.map{it.path})||r.batch.any{it.beforeSha256!=null||!valid(it,r.tool)})return false
+        return r.success==null||batchExact(r)!=null
+    }
+    /** Accept only an exhaustive ordered partition of the pre-reserved bundle.
+     * Successful file cards may be projected even for a partial recovery. */
+    fun batchExact(r:WorkCodingReceipt):List<WorkMutationIntent>? = runCatching{
+        val result=JSONObject(r.result?:error("pending"))
+        require(CodingWorkspace.validBatchPaths(r.batch.map{it.path})&&r.batch.all{it.beforeSha256==null&&valid(it,"files_create")}&&
+            result.opt("ok")==r.success&&result.opt("tool")=="files_create")
+        val data=result.getJSONObject("data")
+        val files=data.getJSONArray("files")
+        val got=(0 until files.length()).map{i->
+            val row=files.getJSONObject(i)
+            val item=r.batch.single{it.path==row.opt("path")}
+            require(row.opt("sha256")==item.afterSha256&&row.opt("sizeBytes") is Number&&row.opt("sizeBytes").toString()==item.afterSizeBytes.toString())
+            item
+        }
+        val recovery=result.optString("recovery")
+        if(recovery.isEmpty())require(r.success==true&&got==r.batch)
+        else{
+            require(recovery=="batch_observed")
+            val missing=data.getJSONArray("missing");val conflicts=data.getJSONArray("conflicts")
+            val paths=got.map{it.path}+(0 until missing.length()).map{missing.getString(it)}+(0 until conflicts.length()).map{conflicts.getString(it)}
+            require(paths.size==r.batch.size&&paths.toSet()==r.batch.map{it.path}.toSet()&&r.success==(got.size==r.batch.size))
+            require(got==r.batch.filter{it in got})
+        }
+        got
+    }.getOrNull()
+    fun resolveBatch(receipt:WorkCodingReceipt,observe:(String)->Observation):WorkCodingReceipt?{
+        if(receipt.success!=null||receipt.batch.isEmpty()||!validBatch(receipt))return null
+        val files=JSONArray();val missing=JSONArray();val conflicts=JSONArray()
+        for(m in receipt.batch){
+            when(val obs=observe(m.path)){
+                Observation.Unavailable->return null
+                Observation.Missing->missing.put(m.path)
+                is Observation.Found->{
+                    val f=obs.file
+                    if(f.path!=m.path)return null
+                    if(f.sha256==m.afterSha256&&f.sizeBytes==m.afterSizeBytes)
+                        files.put(JSONObject().put("path",m.path).put("sha256",f.sha256).put("sizeBytes",f.sizeBytes))
+                    else conflicts.put(m.path)
+                }
+            }
+        }
+        val ok=files.length()==receipt.batch.size
+        return receipt.copy(success=ok,result=JSONObject().put("ok",ok).put("tool","files_create").put("recovery","batch_observed")
+            .put("data",JSONObject().put("files",files).put("missing",missing).put("conflicts",conflicts)).toString())
     }
 
     /** Reconcile an unknown reservation without dispatching a tool. Observing
@@ -71,6 +125,11 @@ internal object WorkCodingJournal {
         if(previous.success!=null||previous.result!=null||resolved.success==null||resolved.result==null||
             resolved.copy(result=null,success=null)!=previous)return false
         val recovery=runCatching{JSONObject(resolved.result).optString("recovery")}.getOrDefault("")
+        if(previous.batch.isNotEmpty()){
+            if(!validBatch(resolved))return false
+            return if(recovery=="batch_observed")old.status==next.status&&old.status in setOf(WorkStatus.RUNNING,WorkStatus.FAILED,WorkStatus.STOPPED,WorkStatus.INTERRUPTED)
+                else recovery.isEmpty()&&old.status==WorkStatus.RUNNING&&next.status==WorkStatus.RUNNING&&i==before.lastIndex&&resolved.attempt==old.modelCalls
+        }
         if(recovery.isEmpty()){
             val m=previous.mutation
             if(m!=null&&resolved.success){
@@ -98,7 +157,7 @@ internal object WorkCodingJournal {
         .put("attempt",r.attempt).put("tool",r.tool).put("action_fingerprint",r.fingerprint)
         .put("record",r.result?.let{JSONObject(it)}?:JSONObject().put("status","unknown_interrupted"))
         .put("ok",r.success?:JSONObject.NULL).also{obj->
-            if(r.success==null)r.mutation?.let{obj.put("pending_target",it.path)}
+            if(r.success==null){r.mutation?.let{obj.put("pending_target",it.path)};if(r.batch.isNotEmpty())obj.put("pending_targets",JSONArray(r.batch.map{it.path}))}
         }})
 
     private fun targetRead(receipt:WorkCodingReceipt,path:String):Boolean {
@@ -118,6 +177,15 @@ internal object WorkCodingJournal {
         for((index,r) in records.withIndex()){
             if(r.tool !in mutations)continue
             val tail=records.drop(index+1)
+            if(r.batch.isNotEmpty()){
+                if(path !in r.batch.map{it.path})continue
+                val conflict=r.success==null||runCatching{
+                    val a=JSONObject(r.result).getJSONObject("data").optJSONArray("conflicts")
+                    a!=null&&(0 until a.length()).any{a.getString(it)==path}
+                }.getOrDefault(false)
+                if(conflict&&tail.none{targetRead(it,path)})return "Исход групповой записи этого файла неизвестен. Сначала прочитай именно этот файл."
+                continue
+            }
             val target=r.mutation?.path
             if(target==null){
                 if(r.success==null&&tail.none{it.success==true&&it.tool in setOf("files_list","file_read")})

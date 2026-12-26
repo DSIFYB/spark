@@ -1933,12 +1933,13 @@ internal object WorkRunner {
             backend.codingObservation?.let{observe->
                 fun reconcile(owner:WorkTask):WorkTask {
                     var current=owner
-                    for(reserved in owner.codingReceipts.filter{it.success==null&&it.mutation!=null}){
+                    for(reserved in owner.codingReceipts.filter{it.success==null&&(it.mutation!=null||it.batch.isNotEmpty())}){
                         call.check()
-                        val observed=observe(task,checkNotNull(reserved.mutation).path,call)
-                        val resolved=WorkCodingJournal.resolve(reserved,observed)?:continue
+                        val resolved=(if(reserved.batch.isNotEmpty())WorkCodingJournal.resolveBatch(reserved){path->observe(task,path,call)}
+                            else WorkCodingJournal.resolve(reserved,observe(task,checkNotNull(reserved.mutation).path,call)))?:continue
                         if(!backend.codingResultAllowed(checkNotNull(resolved.result)))continue
                         val description=when(JSONObject(resolved.result).optString("recovery")){
+                            "batch_observed"->"После прерывания проверено фактическое состояние файлов группы; повторной записи нет."
                             "verified_current"->"После прерывания подтверждена текущая версия файла; повторной записи нет."
                             "preimage_current"->"После прерывания найдена предыдущая версия файла; повторной записи нет."
                             else->"После прерывания обнаружена другая версия файла; требуется проверка перед правкой."
@@ -2018,7 +2019,7 @@ internal object WorkRunner {
                             .put("user_task",older.prompt).put("user_addenda",addenda(older))})))
                 }
                 val actionHistory=priorReceipts+task.codingReceipts
-                val rule=if(actionHistory.any{r->r.tool in setOf("file_write","file_patch")&&
+                val rule=if(actionHistory.any{r->r.tool in setOf("file_write","file_patch","files_create")&&
                     (r.success==null||r.result?.let{runCatching{JSONObject(it).optString("recovery")=="revision_conflict"}.getOrDefault(false)}==true)})
                     " For an unknown or conflicting mutation, inspect the exact pending target with file_read before changing it. Never replay an unconfirmed action. A verified_current recovery receipt proves the current bytes only; it is not a new write. The original task's requirements still apply to an explicit continuation."
                     else ""
@@ -2089,6 +2090,7 @@ internal object WorkRunner {
                     is CodingToolProtocol.Call.ListFiles->Triple("files_list","Список файлов",listOf(action.prefix))
                     is CodingToolProtocol.Call.Read->Triple("file_read","Чтение файла",listOf(action.path,action.startLine,action.maxLines,action.startColumn))
                     is CodingToolProtocol.Call.Write->Triple("file_write","Запись файла",listOf(action.path,action.content,action.expectedSha256))
+                    is CodingToolProtocol.Call.WriteBatch->Triple("files_create","Запись группы файлов",action.files.flatMap{listOf(it.path,it.content)})
                     is CodingToolProtocol.Call.Patch->Triple("file_patch","Правка файла",listOf(action.path,action.oldText,action.newText,action.expectedSha256))
                     is CodingToolProtocol.Call.Terminal->Triple("terminal","Локальный терминал",listOf(action.command))
                     is CodingToolProtocol.Call.WebSearch->Triple("web_search","Поиск в интернете",listOf(searchAuthority,java.text.Normalizer.normalize(action.query,java.text.Normalizer.Form.NFKC).lowercase(java.util.Locale.ROOT)))
@@ -2098,13 +2100,21 @@ internal object WorkRunner {
                 if(args.filterIsInstance<String>().any{!backend.codingResultAllowed(it)})
                     throw WorkFailure("Действие режима кода отклонено: обнаружены секретные данные.")
                 val fingerprint=WorkCodingPolicy.actionFingerprint(tool,args)
-                val mutationPath=when(action){
-                    is CodingToolProtocol.Call.Write->action.path
-                    is CodingToolProtocol.Call.Patch->action.path
-                    else->null
+                val mutationPaths=when(action){
+                    is CodingToolProtocol.Call.Write->listOf(action.path)
+                    is CodingToolProtocol.Call.Patch->listOf(action.path)
+                    is CodingToolProtocol.Call.WriteBatch->action.files.map{it.path}
+                    else->emptyList()
                 }
-                mutationPath?.let{path->WorkCodingJournal.mutationDenial(actionHistory,path,fingerprint)?.let{throw WorkFailure(it)}}
-                val prepared=if(mutationPath!=null)backend.codingPrepare?.invoke(task,action,call)else null
+                mutationPaths.forEach{path->WorkCodingJournal.mutationDenial(actionHistory,path,fingerprint)?.let{throw WorkFailure(it)}}
+                val prepared=if(mutationPaths.isNotEmpty())backend.codingPrepare?.invoke(task,action,call)else null
+                if(action is CodingToolProtocol.Call.WriteBatch&&(backend.codingFileRevision==null||backend.codingObservation==null||
+                    prepared !is WorkCodingJournal.Preparation.Batch&&prepared !is WorkCodingJournal.Preparation.Rejected))
+                    throw WorkFailure("Групповая запись требует проверяемого журнала; ничего не записано.")
+                if(action is CodingToolProtocol.Call.WriteBatch&&prepared is WorkCodingJournal.Preparation.Batch){
+                    val expected=action.files.map{f->val bytes=f.content.toByteArray(Charsets.UTF_8);WorkMutationIntent(f.path,null,CodingWorkspace.sha256(bytes),bytes.size)}
+                    if(expected!=prepared.intents)throw WorkFailure("Групповой план не совпадает с запросом; файлы не записаны.")
+                }
                 if(action is CodingToolProtocol.Call.WebSearch&&searchLeft==0)
                     throw WorkFailure("Лимит поиска в этом задании достигнут. Готовые результаты сохранены.")
                 val webPlan=if(action is CodingToolProtocol.Call.WebSearch)
@@ -2114,7 +2124,8 @@ internal object WorkRunner {
                 // leaves it explicitly unconfirmed, never silently repeats it.
                 val intent=WorkCodingReceipt(task.modelCalls,tool,summary,fingerprint,
                     mutation=(prepared as? WorkCodingJournal.Preparation.Ready)?.intent,afterAddenda=task.addenda.size,
-                    readTarget=(action as? CodingToolProtocol.Call.Read)?.path?.takeIf{CodingWorkspace.validRelativePath(it)})
+                    readTarget=(action as? CodingToolProtocol.Call.Read)?.path?.takeIf{CodingWorkspace.validRelativePath(it)},
+                    batch=(prepared as? WorkCodingJournal.Preparation.Batch)?.intents.orEmpty())
                 update{it.copy(codingReceipts=it.codingReceipts+intent,events=it.events+event("$summary: начато.",id))}
                 backend.beginProgress(WorkLivePhase.LOCAL,summary)
                 call.check()

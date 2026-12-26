@@ -16,6 +16,7 @@ internal object CodingToolProtocol {
         data class ListFiles(val prefix:String?=null):Call
         data class Read(val path:String,val startLine:Int=1,val maxLines:Int=200,val startColumn:Int=1):Call
         data class Write(val path:String,val content:String,val expectedSha256:String?=null):Call
+        data class WriteBatch(val files:List<Write>):Call
         data class Patch(val path:String,val oldText:String,val newText:String,val expectedSha256:String):Call
         data class Terminal(val command:String):Call
         data class WebSearch(val query:String,val maxResults:Int=5):Call
@@ -35,6 +36,7 @@ internal object CodingToolProtocol {
         "files_list" to Spec(emptySet(),setOf("prefix"),"""{"tool":"files_list"}""","List workspace files; optional relative prefix."),
         "file_read" to Spec(setOf("path"),setOf("startLine","maxLines","startColumn"),"""{"tool":"file_read","path":"app.js"}""","Read a relative path; optional integers startLine, startColumn (one-based UTF-16 cursor), maxLines (1–200). When truncated, use nextStartLine and nextStartColumn from this actual receipt."),
         "file_write" to Spec(setOf("path","content"),setOf("expectedSha256"),"""{"tool":"file_write","path":"app.js","content":"console.log(17);"}""","Create a text file. For overwrite, include its current expectedSha256 from a real receipt; otherwise omit it."),
+        "files_create" to Spec(setOf("paths","contents"),emptySet(),"""{"tool":"files_create","paths":["index.html","game.js"],"contents":["<html>...</html>","console.log(17);"]}""","Create 2–4 NEW text files together; paths and contents are equal-length parallel arrays, same order. No overwrite; use file_write with an exact hash for existing files. All paths and total limits checked before any write. Read actual receipts; interruption may leave some files saved. Prefer for small multi-file projects." ),
         "file_patch" to Spec(setOf("path","oldText","newText","expectedSha256"),emptySet(),"""{"tool":"file_patch","path":"app.js","oldText":"17","newText":"42","expectedSha256":"<current file SHA-256>"}""","Replace one exact unique fragment using the current file hash, never the placeholder."),
         "terminal" to Spec(setOf("command"),emptySet(),"""{"tool":"terminal","command":"js app.js"}""","Run one permitted command: help, pwd, ls, cat, head, tail, wc [-lwc] path [path…] (combined or separate -l -w -c), grep [-n] [-i] [-r] literal path, lines start count path, stat path, find literal [path], diff oldPath newPath, json path, js path.js, qjs path.js. diff is a bounded read-only UTF-8 comparison of two workspace files: exit 0 means compared, not equal; read stdout for equality and changed lines, and respect truncated. Use recursive grep to find matching lines in the workspace folder with one command; lines reads only the numbered range. js is the small local subset. qjs runs an isolated local JavaScript engine with arrays, objects, functions and JSON; 24 KiB source, no modules, OS, file or network calls. Use console.log for output. Use actual terminal exitCode/stdout; never assume a script succeeded."),
         "web_search" to Spec(setOf("query"),setOf("maxResults"),"""{"tool":"web_search","query":"JavaScript JSON official documentation","maxResults":3}""","Search public web excerpts only if permitted and necessary. Use concise public terms tied to the public search topic; no private data, workspace identifiers, file contents, logs, URLs, or credentials. Optional integer maxResults 1–5."),
@@ -200,6 +202,13 @@ internal object CodingToolProtocol {
             }
             "file_write"->Call.Write(path("path")?:return null,
                 fields["content"] as? String?:return null,if("expectedSha256" in fields)hash()?:return null else null)
+            "files_create"->{
+                val paths=(fields["paths"] as? List<*>)?.map{it as? String?:return null}?:return null
+                val contents=(fields["contents"] as? List<*>)?.map{it as? String?:return null}?:return null
+                if(paths.size !in 2..4||paths.size!=contents.size||contents.sumOf{it.length}>MAX_WRITE_CHARS||
+                    !CodingWorkspace.validBatchPaths(paths))return null
+                Call.WriteBatch(paths.zip(contents){p,c->Call.Write(p,c)})
+            }
             "file_patch"->Call.Patch(path("path")?:return null,
                 (fields["oldText"] as? String)?.takeIf{it.length in 1..CodingWorkspace.MAX_PATCH_CHARS}?:return null,
                 (fields["newText"] as? String)?.takeIf{it.length<=CodingWorkspace.MAX_PATCH_CHARS}?:return null,hash()?:return null)
@@ -275,6 +284,7 @@ internal object CodingToolProtocol {
     fun prepareMutation(workspace:CodingWorkspace,call:Call,check:()->Unit={}):WorkCodingJournal.Preparation{
         check()
         return try{
+            if(call is Call.WriteBatch)return WorkCodingJournal.Preparation.Batch(workspace.prepareBatch(call.files,check))
             val intent=when(call){
                 is Call.Write->workspace.prepareWriteIntent(call.path,call.content,call.expectedSha256,check)
                 is Call.Patch->workspace.preparePatchIntent(call.path,call.oldText,call.newText,call.expectedSha256,check)
@@ -307,6 +317,10 @@ internal object CodingToolProtocol {
                     result("Прочитан ${r.file.path}","file_read",data)
                 }
                 is Call.Write->{val f=workspace.write(call.path,call.content,call.expectedSha256,check);result("Сохранён ${f.path}","file_write",f.json())}
+                is Call.WriteBatch->{
+                    val files=workspace.createBatch(call.files,check)
+                    result("Сохранено файлов: ${files.size}","files_create",JSONObject().put("files",JSONArray(files.map{it.json()})))
+                }
                 is Call.Patch->{val f=workspace.patch(call.path,call.oldText,call.newText,call.expectedSha256,check);result("Изменён ${f.path}","file_patch",f.json())}
                 is Call.Terminal,is Call.WebSearch,is Call.WebRead,is Call.AskUser->failure("wrong_dispatch","This action is not a workspace file operation.")
             }

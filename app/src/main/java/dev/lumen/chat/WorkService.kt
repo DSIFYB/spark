@@ -354,6 +354,7 @@ class WorkService:Service(){
                                 is CodingToolProtocol.Call.ListFiles->"file_list"
                                 is CodingToolProtocol.Call.Read->"file_read"
                                 is CodingToolProtocol.Call.Write->"file_write"
+                                is CodingToolProtocol.Call.WriteBatch->"file_write"
                                 is CodingToolProtocol.Call.Patch->"file_patch"
                                 is CodingToolProtocol.Call.Terminal->"terminal"
                                 is CodingToolProtocol.Call.WebSearch->"search"
