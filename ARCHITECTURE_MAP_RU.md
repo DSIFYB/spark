@@ -182,6 +182,9 @@ Android-декодирование, атомарный файл) → `Generation
 
 - `ChatStore.pruneGeneratedImages` → `generatedImageRetentionIds` → `readImageRetentionRecord`: при cold-start/точечной уборке проверка ограниченной сырой записи с strict UTF-8 и `ApiWireJson`, сохранение известного UUID из неподдерживаемой квитанции и отказ от уборки при неопределимой ссылке. `SparkImageTarget`, `GeneratedImageStore.load`, экспорт и share продолжают проверять строгую квитанцию и SHA. Обычная UI-читалка и формат истории не меняются, уже потерянные при полном rewrite неизвестные поля не реконструируются. [Отчёт](QA_RELIABILITY_390_RU.md).
 
+### После 4.0.0: новый вариант по недавнему подтверждённому изображению
+
+- `SparkImageIntent.followup` → `GenerationRunner` → `confirmImageFollowup` (точная квитанция/владелец/проект/цепочка/PNG) → прежний `generate_image` без аргументов → `GenerationService.createGeneratedImage` с повторной проверкой → прежний `/images/generations` → `GeneratedImageStore` → новый `ChatMessage.generatedImage`. Исходник не меняется. Речь только о новой картинке по ранее подтверждённому пользовательскому описанию, не о редактировании исходных байтов. Сведения о прошлой картинке не передаются текстовому провайдеру; генератор получает только ограниченный пользовательский brief. Смешанные, неоднозначные, stale и unsupported exact-edit сценарии не открывают image endpoint. [Проверки](QA_IMAGE_FOLLOWUP_RU.md).
 ## 4.0.1 · документы, проекты и визуализация
 
 - `ChatArtifactIntent.isInsideQuote` обрабатывает вложенные цитаты. `WorkDeliverables.requested` связывает глагол с форматами. `WorkPlan.parse` проверяет набор целей до исполнения.

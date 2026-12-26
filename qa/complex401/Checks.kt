@@ -25,6 +25,24 @@ fun main(args:Array<String>){
     for(negative in listOf("Не создайте ZIP","Как собрать APK","Создай отчёт из ZIP","Объясни «собери APK»")){
         check(ProjectArchive.unsupportedDelivery(negative)==null){negative}
     }
+    for(explicit in listOf("Сгенерируй APK","Подготовь ZIP","Сохрани проект в ZIP","assemble APK","send ZIP"))check(ProjectArchive.unsupportedDelivery(explicit)!=null){explicit}
+    check(ProjectArchive.unsupportedDelivery("Создай проект, но не APK")==null)
+    check(ProjectArchive.unsupportedDelivery("Создай ZIP, но APK не нужен")?.startsWith("ZIP")==true)
+    check(ProjectArchive.unsupportedDelivery(listOf(game,"Не надо APK, только исходники"))==null)
+    check(ProjectArchive.unsupportedDelivery(listOf(game,"Не надо APK"))?.startsWith("ZIP")==true)
+    check(ProjectArchive.unsupportedDelivery(listOf(game,"Только исходники"))==null)
+    check(ProjectArchive.unsupportedDelivery(listOf(game,"Не надо APK и ZIP"))==null)
+    check(ProjectArchive.unsupportedDelivery(listOf(game,"Только исходники","Собери APK"))?.startsWith("APK")==true)
+    check(ProjectArchive.unsupportedDelivery(listOf(game,"Объясни «не надо APK»"))?.startsWith("APK")==true)
+    check(ProjectArchive.unsupportedDelivery(listOf(game,"Как собрать APK"))?.startsWith("APK")==true)
+    SmokeHost().use{h->
+        val job=h.repo.createWorkTask("Fixture",game,baseUrl="https://fixture.invalid/v1",model="fixture-synthetic",autoOutputs=true,teamMode=true)
+        val result=checkNotNull(WorkRunner.run(job.id,ApiCall(),WorkBackend(get=h.repo::get,checkpoint=h.repo::checkpoint,writeArtifact=h.repo::writeArtifact,codingTool=h::coding,model={current,_,_,emit->
+            check(current.modelCalls==1){"unsupported non-coding plan must not request a fake result"}
+            emit("""{"steps":[{"tool":"compose","title":"Compose","instruction":"Return result"}]}""");null
+        })))
+        check(result.status==WorkStatus.FAILED&&result.artifacts.isEmpty()&&result.error?.contains("APK не собран")==true)
+    }
     val root=File("qa/complex401/game")
     val sources=root.walkTopDown().filter{it.isFile}.map{it.relativeTo(root).invariantSeparatorsPath}
         .sortedBy{if(it=="settings.gradle.kts")"" else it}.toList()
@@ -64,6 +82,9 @@ fun main(args:Array<String>){
     println("PASS WorkRunner rejects fake builds, preserves sources and exports an exact ZIP snapshot")
     val prompt=File("qa/live/visual/visual-tasks.jsonl").readLines().map(::JSONObject).single{it.getString("id")=="V02"}.getString("prompt")
     val svg=checkNotNull(LocalAffineChart.parse(prompt)?.svg)
+    for(unsafe in listOf("Нарисуй график: точки (٠;٠), (١;٢), прямую y=2x.", "Нарисуй график: точки (0;٠), (1;2), прямую y=2x.", "Нарисуй график: точки (0;0), (1;2), прямую y=٢x.")){
+        check(StaticAffinePlot.parse(unsafe)==null){"non-ASCII digits must fall back safely"}
+    }
     check(LocalAffineChart.parse(prompt.replace("(1;2)","(1;3)"))==null)
     check(LocalAffineChart.parse(prompt.replace("2x","2.0059x"))==null)
     File(out,"V02.widget.txt").writeText(svg)

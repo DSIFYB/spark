@@ -3,17 +3,19 @@ package dev.lumen.chat
 /** Exact, bounded, offline SVG. Only explicit integer samples and a matching
  * linear equation are accepted. Unsupported instructions stay on the model route. */
 internal object StaticAffinePlot {
-    private val request=Regex("""(?iu)^(?:нарисуй|построй|покажи|создай)\s+(?:статический\s+)?(?:svg[- ]?)?график(?:\s+в\s+чате)?\s*:\s*(?:(\d|две|три|четыре|пять|шесть|семь|восемь|девять)\s+)?(?:точки|точек)\s+((?:\(\s*[-−]?\d{1,2}\s*[;,]\s*[-−]?\d{1,2}\s*\)\s*(?:,\s*)?){2,9})(?:прямую\s+)?y\s*=\s*([+-]?\d{0,2})\s*x(?:\s*([+−-])\s*(\d{1,2}))?((?:[\s.,]+(?:и\s+)?(?:оси x и y|оси|деления|подписи|используй viewbox|без анимации|без элементов управления|без внешних ресурсов|без демонстрации кода))*)[.!]?$""")
+    private val request=Regex("""(?iu)^(?:нарисуй|построй|покажи|создай)\s+(?:статический\s+)?(?:svg[- ]?)?график(?:\s+в\s+чате)?\s*:\s*(?:([0-9]|две|три|четыре|пять|шесть|семь|восемь|девять)\s+)?(?:точки|точек)\s+((?:\(\s*[-−]?[0-9]{1,2}\s*[;,]\s*[-−]?[0-9]{1,2}\s*\)\s*(?:,\s*)?){2,9})(?:прямую\s+)?y\s*=\s*([+-]?[0-9]{0,2})\s*x(?:\s*([+−-])\s*([0-9]{1,2}))?((?:[\s.,]+(?:и\s+)?(?:оси x и y|оси|деления|подписи|используй viewbox|без анимации|без элементов управления|без внешних ресурсов|без демонстрации кода))*)[.!]?$""")
     private val integer=Regex("-?[0-9]+")
     fun parse(prompt:String):LocalAffineChart.Intent? {
         if(prompt.length>640)return null
         val g=request.matchEntire(prompt.trim().replace('−','-'))?.groupValues?:return null
-        val points=integer.findAll(g[2]).map{it.value.toInt()}.toList().chunked(2)
+        val raw=integer.findAll(g[2]).toList().map{it.value.toIntOrNull()?:return null}
+        if(raw.size !in 4..18||raw.size%2!=0)return null
+        val points=raw.chunked(2)
         val count=g[1].lowercase(java.util.Locale.ROOT)
         val words=listOf("две","три","четыре","пять","шесть","семь","восемь","девять")
         if(count!="" && count!=(points.size).toString() && count!=words[points.size-2])return null
-        val m=when(g[3]){"","+"->1;"-"->-1;else->g[3].toInt()}
-        val b=(g[4]+g[5]).toIntOrNull()?:0
+        val m=when(g[3]){"","+"->1;"-"->-1;else->g[3].toIntOrNull()?:return null}
+        val b=if(g[4].isEmpty()&&g[5].isEmpty())0 else (g[4]+g[5]).toIntOrNull()?:return null
         if(points.any{(x,y)->y!=m*x+b}||points.zipWithNext().any{(a,z)->a[0]>=z[0]})return null
         val left=minOf(0,points.first()[0]);val right=maxOf(0,points.last()[0])
         val low=minOf(0,points.minOf{it[1]});val high=maxOf(1,points.maxOf{it[1]})

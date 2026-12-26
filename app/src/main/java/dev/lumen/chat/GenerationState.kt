@@ -275,7 +275,8 @@ internal data class GenerationToolResult(
     val awaitingWeatherCity:Boolean=false,
     val calculatorValue:CalculatorChatValue?=null,
     val alarmReceipt:SparkAlarmReceipt?=null,
-    val timerReceipt:SparkTimerReceipt?=null
+    val timerReceipt:SparkTimerReceipt?=null,
+    val weatherScheduleChoices:List<WeatherScheduleChoice>?=null
 )
 
 /** Injectable pure runner: the Android Service supplies storage and network, tests supply fakes. */
@@ -326,7 +327,9 @@ internal class GenerationBackend(
     val prepareWorkspaceTask:((GenerationRequest,ChatThread,ApiCall)->WorkTask)?=null,
     val startWorkspaceTask:(WorkTask)->Boolean={false},
     val generateImage:((SparkImageSettings,String,ApiCall)->GeneratedChatImage)?=null,
-    val discardImage:(GeneratedChatImage)->Unit={}
+    val discardImage:(GeneratedChatImage)->Unit={},
+    val confirmImageReference:(SparkImageTarget,ApiCall)->Boolean={_,_->false},
+    val generateImageVariant:((SparkImageSettings,String,SparkImageTarget,ApiCall)->GeneratedChatImage)?=null
 )
 
 internal object GenerationRunner {
@@ -406,6 +409,7 @@ internal object GenerationRunner {
         var localChartCommitted=false
         var selectedResearchMode=req.researchMode
         var weatherCard:WeatherChatCard?=null
+        var weatherSchedulePending:WeatherSchedulePending?=null
         var alarmReceipt:SparkAlarmReceipt?=null
         var timerReceipt:SparkTimerReceipt?=null
         var awaitingWeatherCity=false
@@ -634,6 +638,8 @@ internal object GenerationRunner {
                 timerReceipt=answer.timerReceipt?.takeIf{r->timerRequest!=null&&r.id==current?.id&&r.durationMs==timerRequest.durationMs}
                 weatherCard=validatedWeatherCard(answer.weatherCard)
                 if(answer.weatherCard!=null&&weatherCard==null)throw PrepFailure("Сервис погоды вернул некорректные данные.")
+                if(agentAction is AgentActionIntent.ScheduleWeather&&answer.failed&&weatherCard==null)
+                    weatherSchedulePending=WeatherScheduleFlow.pending(agentAction,checkNotNull(current).id,answer.weatherScheduleChoices)
                 val localText=answer.text.trim()
                 if(localText.isBlank()||localText.length>16384)throw PrepFailure("Не удалось подтвердить результат команды Agent.")
                 // Once the backend confirms a committed side effect, retain
@@ -692,10 +698,14 @@ internal object GenerationRunner {
             }
             val latestText=current?.text.orEmpty()
             val imageSettings=req.imageSettings?.takeIf{it.enabled&&it.hasKey}
-            val imageBrief=if(!req.thread.temporary&&current?.attachments?.isEmpty()==true)
-                SparkImageIntent.brief(latestText) else null
-            if(imageBrief!=null&&!req.consumeDraft&&
-                (imageSettings!=null||req.thread.messages.any{it.generatedImage!=null&&it.createdAt>=current!!.createdAt}))
+            val imageFollowup=if(!req.thread.temporary&&current?.attachments?.isEmpty()==true&&
+                req.messages.getOrNull(req.messages.lastIndex-1)?.generatedImage!=null)
+                SparkImageIntent.followup(req.thread.id,req.messages.subList(0,req.messages.lastIndex),latestText) else null
+            val imageBrief=if(!req.thread.temporary&&current?.attachments?.isEmpty()==true){
+                if(imageFollowup!=null)imageFollowup.brief else SparkImageIntent.brief(latestText)
+            }else null
+            if(!req.consumeDraft&&(imageFollowup!=null||imageBrief!=null&&
+                (imageSettings!=null||req.thread.messages.any{it.generatedImage!=null&&it.createdAt>=current!!.createdAt})))
                 throw PrepFailure("Для новой генерации изображения отправь отдельное сообщение. Платный запрос не повторён.")
             val preferWorkspace=backend.prepareWorkspaceTask!=null&&UnifiedWorkspaceDispatch.authorized(req)&&
                 UnifiedWorkspaceDispatch.prefersWorkspaceOverArtifact(latestText)
@@ -765,13 +775,36 @@ internal object GenerationRunner {
             val explicitCalculator=!documentTurn.hasSelected&&!batchOutput&&!req.thread.temporary&&CalculatorModelPlan.shouldPlan(latestText)
             val nativeAvailable=backend.calculatorAvailable()
             val toolAllowed=ModelCalculatorTool.allowed(latestText)
-            val imageScope=imageSettings!=null&&backend.generateImage!=null&&req.modelDirectedTools&&req.consumeDraft&&
-                !req.thread.temporary&&current?.attachments?.isEmpty()==true&&toolAllowed&&!documentTurn.localOnly&&
-                !documentTurn.hasSelected&&artifactIntent==null&&pageIntent==null&&selectedResearchMode==ResearchMode.OFF
+            val imageTurnScope=req.consumeDraft&&!req.thread.temporary&&current?.attachments?.isEmpty()==true&&toolAllowed&&
+                !documentTurn.localOnly&&!documentTurn.hasSelected&&artifactIntent==null&&pageIntent==null&&selectedResearchMode==ResearchMode.OFF
+            val imageScope=imageSettings!=null&&backend.generateImage!=null&&req.modelDirectedTools&&imageTurnScope&&
+                (imageFollowup==null||backend.generateImageVariant!=null)
+            val followup=imageFollowup?.takeIf{imageTurnScope}
+            if(followup!=null){
+                if(followup.issue==SparkImageIntent.FollowupIssue.SECRET)
+                    throw PrepFailure("Удали из описания ключ или пароль. Запрос не отправлен.")
+                if(!backend.confirmImageReference(followup.target,job.call))
+                    throw PrepFailure("Не удалось подтвердить предыдущий PNG. Отправь полное новое описание; запрос генерации не отправлен.")
+                val clarification=when{
+                    followup.issue==SparkImageIntent.FollowupIssue.EXACT_EDIT->"Точное редактирование исходного PNG недоступно. Могу создать новый вариант по описанию: отправь новое полное описание."
+                    followup.issue==SparkImageIntent.FollowupIssue.DESCRIPTION->"Что должно измениться в новом варианте изображения? Отправь полное описание; исходный PNG не изменён."
+                    !imageScope->"Для нового варианта включи генератор изображений и подключи модель чата. Исходный PNG не изменён."
+                    else->null
+                }
+                if(clarification!=null){
+                    directTool=true
+                    val userChat=commitUser()
+                    collected.append(clarification)
+                    context="Уточнение варианта изображения · без запроса к модели"
+                    finalCompleted=true
+                    ledger.publish(job,userChat,collected.toString(),context,true)
+                    return
+                }
+            }
             if(imageScope&&SparkImageIntent.sensitiveBrief(latestText))
                 throw PrepFailure("Удали из описания ключ или пароль. Запрос не отправлен.")
             val imageEnabled=imageScope&&imageBrief!=null
-            if(imageScope&&SparkImageIntent.needsBrief(latestText)){
+            if(imageScope&&imageFollowup==null&&SparkImageIntent.needsBrief(latestText)){
                 directTool=true
                 job.call.check()
                 stage="commit"
@@ -785,7 +818,7 @@ internal object GenerationRunner {
                 return
             }
             val key=req.config.apiKey.trim()
-            if(imageEnabled&&key.isNotBlank()&&latestText.contains(key))
+            if(imageEnabled&&key.isNotBlank()&&(latestText.contains(key)||imageBrief?.contains(key)==true))
                 throw PrepFailure("Описание для генерации содержит ключ. Запрос не отправлен.")
             var calculatorEnabled=!imageEnabled&&!batchOutput&&!req.thread.temporary&&nativeAvailable&&toolAllowed&&(key.isBlank()||!latestText.contains(key))
             if(explicitCalculator&&toolAllowed&&!nativeAvailable)
@@ -894,8 +927,16 @@ internal object GenerationRunner {
             fun ordinaryContext():PreparedContext{
                 // A new paid raster request is self-contained. In particular,
                 // no visual code instructions, prior attachments or Work context.
-                if(imageEnabled)return ContextBuilder.build(listOf(checkNotNull(current)),
-                    modelSettings().copy(systemPrompt=""),"")
+                if(imageEnabled){
+                    // The chat model only dispatches the argument-free tool.
+                    // Previous user descriptions remain local until the
+                    // isolated generator receives the authorized bounded brief.
+                    val single=checkNotNull(current).let{message->if(followup!=null)
+                        message.copy(text=if(latestText.any{it in 'А'..'я'||it=='ё'||it=='Ё'})
+                            "Создай новый вариант изображения по подтверждённому предыдущему описанию и уточнению: $latestText"
+                        else "Generate a fresh image variation from the confirmed previous description and this change: $latestText") else message}
+                    return ContextBuilder.build(listOf(single),modelSettings().copy(systemPrompt=""),"")
+                }
                 // Preserve the previous explicit standalone calculator route's privacy:
                 // no unrelated conversation, memory or local system/project notes.
                 // Mixed tasks continue to use their normal chat context.
@@ -1456,15 +1497,19 @@ internal object GenerationRunner {
                                     job.call.check()
                                     stage="image"
                                     progress("Создаю изображение")
-                                    val create=checkNotNull(backend.generateImage)
-                                    val made=create(checkNotNull(imageSettings),checkNotNull(imageBrief),job.call)
+                                    // Variant dispatch has its own service boundary: reverify the exact
+                                    // durable reference immediately before opening the generator.
+                                    val made=if(followup==null)checkNotNull(backend.generateImage)(checkNotNull(imageSettings),checkNotNull(imageBrief),job.call)
+                                        else checkNotNull(backend.generateImageVariant)(checkNotNull(imageSettings),checkNotNull(imageBrief),followup.target,job.call)
                                     generatedImage=made
                                     if(validatedGeneratedImage(made)==null)throw PrepFailure("Не удалось подтвердить изображение.")
                                     job.call.check()
                                     // The typed receipt is the answer. No extra chat round,
                                     // second image POST, or fake provider Markdown link.
                                     answerEvidence=emptyList();answerCitations=emptyMap()
-                                    collected.setLength(0);collected.append("Изображение готово.")
+                                    collected.setLength(0);collected.append(if(followup==null)"Изображение готово."
+                                        else if(latestText.any{it in 'А'..'я'||it=='ё'||it=='Ё'})"Новый вариант по описанию готов. Исходный PNG не редактировался."
+                                        else "A new image variation is ready. The original PNG was not edited.")
                                     finalCompleted=true
                                     return
                                 }
@@ -1978,7 +2023,7 @@ internal object GenerationRunner {
                 val final=base.copy(messages=base.messages+ChatMessage("assistant",text,id=job.assistantId,createdAt=assistantCreatedAt,webSources=answerEvidence,boundWebEvidence=answerCitations.isNotEmpty(),researchPlan=researchPlan,answerPassport=passport,
                     weatherCard=weatherCard,generationProgress=ledger.progressEntries(job)+listOfNotNull(
                         generatedImage?.let{GenerationProgress("Изображение готово",backend.nowMillis())}),routeCard=routeCard,awaitingWeatherCity=awaitingWeatherCity,chatArtifact=chatArtifact,awaitingArtifactFormat=awaitingArtifactFormat,calculatorValue=calculatorValue,alarmReceipt=alarmReceipt,timerReceipt=timerReceipt,
-                    chatArtifactBatch=chatArtifactBatch,awaitingArtifactFormats=awaitingArtifactFormats,generatedImage=generatedImage,
+                    chatArtifactBatch=chatArtifactBatch,awaitingArtifactFormats=awaitingArtifactFormats,generatedImage=generatedImage,weatherSchedulePending=weatherSchedulePending,
                     unifiedScope=if(!directTool&&UnifiedConversation.eligible(req.thread))
                         UnifiedConversation.scope(req.config.baseUrl,req.settings.model) else null),updatedAt=backend.nowMillis())
                 try {

@@ -19,7 +19,7 @@ internal object AgentLocalActions {
         val stored=store.getChat(request.thread.id)
         val latest=request.messages.last()
         require(expected==command&&!request.thread.temporary&&stored!=null&&stored.projectId==request.thread.projectId&&
-            stored.messages.lastOrNull()?.id==latest.id&&stored.messages.last().text==latest.text&&
+            sameChatLineage(stored.messages,request.messages)&&stored.messages.lastOrNull()?.id==latest.id&&stored.messages.last().text==latest.text&&
             (if(isAgent)store.getAgentProfile()?.chatId==request.thread.id else isMemory)&&
             (request.researchMode==ResearchMode.OFF||(request.researchMode==ResearchMode.WEB&&command is AgentActionIntent.ScheduleWeather)))
         call.check()
@@ -92,7 +92,7 @@ internal object AgentLocalActions {
                         AgentWeatherStore.ScheduleClaim.UNCONFIRMED->return AgentActionResult("Не удалось подтвердить команду прогноза. Расписание не изменено.",false)
                     }
                     val existing=AgentWeatherStore.schedule(context)
-                    val resolvedCommand=if(store.settings().memoryEnabled){
+                    val resolvedCommand=if(store.settings().memoryEnabled&&command.confirmedCityId==null){
                         val p=command.prefill
                         val prior=p?.city?.let(WeatherIntent::cityParts)
                         val currentIntent=WeatherIntent(prior?.first,qualifiers=prior?.second.orEmpty())
@@ -100,13 +100,16 @@ internal object AgentLocalActions {
                         if(p!=null&&resolved.cityQuery!=null&&resolved!=currentIntent)command.copy(prefill=p.copy(city=(listOf(resolved.cityQuery)+resolved.qualifiers).joinToString(", "))) else command
                     }else command
                     val scheduled=AgentActionLogic.schedule(resolvedCommand,existing,AgentWeatherStore.pending(context),AgentWeatherStore.city(context),notifications(context),
-                        {name->AgentWeather.parseCities(WeatherChatTool.get(AgentWeather.searchUrl(name,20),call))},
+                        {name->AgentWeather.parseCities(WeatherChatTool.get(AgentWeather.searchUrl(name,20),call),deduplicate=false)},
                         call::check,progress
                     ){city,h,m->
                         // Check current interactive schedule before touching a
                         // different one; stale responses cannot overwrite edits.
                         call.check()
-                        if(AgentWeatherStore.schedule(context)!=existing||!notifications(context))false
+                        if(AgentWeatherStore.schedule(context)!=existing||!notifications(context)||
+                            store.getAgentProfile()?.chatId!=request.thread.id||store.getChat(request.thread.id)?.let{
+                                isPermanentAgent(it)&&sameChatLineage(it.messages,request.messages)
+                            }!=true)false
                         else AgentWeatherStore.enableIfCurrent(context,existing,city,h,m,request.messages.last().id,command.prefill?.weekdaysMask?:WeatherRecurrence.DAILY)
                     }
                     if(!command.currentWeather||scheduled.resolvedCity==null)scheduled else {

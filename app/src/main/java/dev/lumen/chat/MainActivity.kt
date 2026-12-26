@@ -338,7 +338,8 @@ class MainActivity : Activity() {
             if(view.visibility!=View.VISIBLE)return false
             val bounds=android.graphics.Rect()
             if(!view.getGlobalVisibleRect(bounds)||!bounds.contains(x,y))return false
-            if(view is EditText||view is android.webkit.WebView||view is android.widget.HorizontalScrollView)return true
+            if(view is EditText||view is android.webkit.WebView||view is android.widget.HorizontalScrollView||
+                view is android.widget.SeekBar||view is TextView&&view.isTextSelectable)return true
             if(view is ViewGroup)for(i in view.childCount-1 downTo 0)if(ownsHorizontalGesture(view.getChildAt(i),x,y))return true
             return false
         }
@@ -347,6 +348,9 @@ class MainActivity : Activity() {
                 android.view.MotionEvent.ACTION_DOWN->{
                     reset();startX=event.x;startY=event.y
                     val side=if(drawer==null)null else if(filesDrawer)DrawerSwipe.Action.CLOSE_FILES else DrawerSwipe.Action.CLOSE_START
+                    // Gesture-first opens drawers only from its explicit
+                    // lanes. Content and the system Back edges stay native.
+                    if(side==null&&gestureNavigationHere())return super.onInterceptTouchEvent(event)
                     val owner=drawerPane?:appBody
                     if(owner!=null&&ownsHorizontalGesture(owner,event.rawX.toInt(),event.rawY.toInt()))return false
                     candidate=DrawerSwipe.candidate(side,startX,width,dp(36).toFloat(),inConversation()&&active?.temporary!=true,layoutDirection==View.LAYOUT_DIRECTION_RTL)
@@ -732,11 +736,151 @@ class MainActivity : Activity() {
         if(reusable==null)setContentView(host)
         return outer
     }
+    private fun gestureNavigationPreferred():Boolean=runCatching{
+        getPreferences(MODE_PRIVATE).getBoolean(SparkGestureNavigation.PREFERENCE,false)
+    }.getOrDefault(false)
+
+    private fun gestureNavigationHere()=SparkGestureNavigation.enabled(
+        gestureNavigationPreferred(),page=="chat",active?.temporary!=false)
+
+    private fun saveGestureNavigation(enabled:Boolean):Boolean=runCatching{
+        getPreferences(MODE_PRIVATE).edit().putBoolean(SparkGestureNavigation.PREFERENCE,enabled).commit()
+    }.getOrDefault(false)
+
+    /** Both the delayed menu and a completed swipe are bound to the exact
+     * visible conversation root. Reuse the ordinary navigation entry points. */
+    private fun gestureOwnerCurrent(owner:String,root:LinearLayout):Boolean=
+        gestureNavigationHere()&&active?.id==owner&&chatViewId==owner&&appBody===root&&
+            root.isAttachedToWindow&&drawer==null&&!destroyed&&!isFinishing
+
+    private fun gestureDestination()=
+        if(isAgentChat())SparkGestureNavigation.Destination.AGENT else SparkGestureNavigation.Destination.CHAT
+
+    private fun gestureAction(owner:String,root:LinearLayout,action:SparkGestureNavigation.Action):Boolean {
+        if(!gestureOwnerCurrent(owner,root)||localBusy())return false
+        when(action){
+            SparkGestureNavigation.Action.CHAT->{rememberChatViewport();hideIme();openOrdinaryChats(forceChat=true)}
+            SparkGestureNavigation.Action.AGENT->{rememberChatViewport();hideIme();openAgent()}
+            SparkGestureNavigation.Action.HISTORY->openHistory()
+            SparkGestureNavigation.Action.FILES->openChatFiles()
+            SparkGestureNavigation.Action.MENU->showGestureMenu(owner,root)
+        }
+        return true
+    }
+
+    private fun showGestureMenu(owner:String,root:LinearLayout){
+        if(!gestureOwnerCurrent(owner,root)||localBusy())return
+        rememberChatViewport();hideIme()
+        val entries=SparkGestureNavigation.menu(gestureDestination())
+        fun name(entry:SparkGestureNavigation.Menu)=when(entry){
+            SparkGestureNavigation.Menu.CHAT->tr("Перейти в чаты","Switch to chats")
+            SparkGestureNavigation.Menu.AGENT->tr("Перейти к агенту","Switch to Agent")
+            SparkGestureNavigation.Menu.HISTORY->tr("История чатов","Chat history")
+            SparkGestureNavigation.Menu.FILES->if(isAgentChat())tr("Файлы агента","Agent files")else tr("Файлы чата","Chat files")
+            SparkGestureNavigation.Menu.NEW_CHAT->tr("Новый чат","New chat")
+            SparkGestureNavigation.Menu.PROJECTS->tr("Проекты","Projects")
+            SparkGestureNavigation.Menu.AGENT_MEMORY->tr("Память и расписание агента","Agent memory and schedule")
+            SparkGestureNavigation.Menu.SETTINGS->tr("Настройки","Settings")
+            SparkGestureNavigation.Menu.NORMAL_CHROME->tr("Вернуть обычные кнопки","Restore ordinary buttons")
+        }
+        dialog().setTitle(tr("Навигация","Navigation"))
+            .setMessage(tr("Свайп вбок по полосе: Чат ↔ Агент. Вниз сверху — история, вверх снизу — файлы. Можно пользоваться этим меню.","Swipe sideways on a lane: Chat ↔ Agent. Down from the top: history; up from the bottom: files. You can always use this menu."))
+            .setItems(entries.map(::name).toTypedArray()){_,index->
+                if(!gestureOwnerCurrent(owner,root)||localBusy())return@setItems
+                when(entries.getOrNull(index)){
+                    SparkGestureNavigation.Menu.CHAT->openOrdinaryChats(forceChat=true)
+                    SparkGestureNavigation.Menu.AGENT->openAgent()
+                    SparkGestureNavigation.Menu.HISTORY->openHistory()
+                    SparkGestureNavigation.Menu.FILES->openChatFiles()
+                    SparkGestureNavigation.Menu.NEW_CHAT->if(isAgentChat())newChat(null)else newChat()
+                    SparkGestureNavigation.Menu.PROJECTS->openProjects()
+                    SparkGestureNavigation.Menu.AGENT_MEMORY->if(isAgentChat())openHistoryPanel(true,agentOnly=true)
+                    SparkGestureNavigation.Menu.SETTINGS->openSettings()
+                    SparkGestureNavigation.Menu.NORMAL_CHROME->{
+                        rememberChatViewport()
+                        if(!saveGestureNavigation(false))toast(tr("Не удалось сохранить режим","Could not save navigation mode"))
+                        openChat()
+                    }
+                    null->Unit
+                }
+            }.show()
+    }
+
+    private fun gesturePad(root:LinearLayout,surface:SparkGestureNavigation.Surface,owner:String)=
+        SparkGesturePad(this,surface,gestureDestination(),{action->gestureAction(owner,root,action)}){showGestureMenu(owner,root)}
+            .apply{background=tap(Color.TRANSPARENT,14)}
+
+    /** Compact, wide title is a dedicated safe gesture lane, not an
+     * interception layer over selectable messages. The one visible more
+     * glyph and labelled click are always-available alternative navigation. */
+    private fun renderGestureHeader(parent:LinearLayout,title:String,sub:String?,agentHeader:Boolean){
+        val owner=active?.id?:return
+        val pad=gesturePad(parent,SparkGestureNavigation.Surface.HEADER,owner)
+        val lane=SparkGestureLane(this,pad).apply{setBackgroundColor(colors.bg)}
+        val contentRow=row().apply{
+            setPaddingRelative(dp(4),dp(4),dp(4),dp(4))
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        val names=vbox().apply{gravity=Gravity.CENTER_VERTICAL}
+        val displayTitle=label(title,18f,face=SparkTypography.title(this)).apply{
+            maxLines=if(resources.configuration.fontScale>1.3f)2 else 1
+            ellipsize=TextUtils.TruncateAt.END;includeFontPadding=true
+        }
+        chatHeaderTitle=displayTitle
+        names.addView(displayTitle,ww())
+        if(!sub.isNullOrBlank())names.addView(label(sub,11f,colors.muted).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END},ww())
+        names.addView(label(tr("↔ Переключение · ↓ История","↔ Switch · ↓ History"),11f,colors.muted).apply{
+            maxLines=2;ellipsize=TextUtils.TruncateAt.END
+        },ww())
+        contentRow.addView(names,lp(0,-2,1f))
+        if(agentHeader&&resources.configuration.fontScale<=1.3f&&resources.configuration.screenWidthDp>=340){
+            headerMascot=agentMascot(agentOperationalState()).also{contentRow.addView(it,lp(dp(32),dp(32)))}
+        }
+        contentRow.addView(decorative("more").apply{glyphColor=colors.muted},lp(dp(28),dp(32)))
+        pad.addView(contentRow,FrameLayout.LayoutParams(-1,-2,Gravity.CENTER_VERTICAL))
+        fun describe(){
+            pad.contentDescription=tr("${displayTitle.text}. Меню навигации. Нажмите, чтобы открыть меню.",
+                "${displayTitle.text}. Navigation menu. Activate to open menu.")
+        }
+        describe()
+        displayTitle.addTextChangedListener(object:TextWatcher{
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int)=Unit
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int)=describe()
+            override fun afterTextChanged(s:Editable?)=Unit
+        })
+        drawerMenuAnchor=pad
+        parent.addView(lane,ww());line(parent)
+    }
+
+    private fun renderGestureDock(root:LinearLayout){
+        val owner=active?.id?:return
+        val current=if(isAgentChat())tr("Агент","Agent")else tr("Чат","Chat")
+        val pad=gesturePad(root,SparkGestureNavigation.Surface.DOCK,owner)
+        val lane=SparkGestureLane(this,pad).apply{setBackgroundColor(colors.bg)}
+        val rail=vbox().apply{
+            gravity=Gravity.CENTER;setPadding(dp(4),dp(4),dp(4),dp(4))
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        rail.addView(View(this).apply{background=card(colors.muted,2)},lp(dp(28),dp(2)))
+        space(rail,4)
+        rail.addView(label(tr("$current · ↔ Свайп · ↑ Файлы","$current · ↔ Swipe · ↑ Files"),12f,colors.muted,medium()).apply{
+            gravity=Gravity.CENTER;maxLines=2;ellipsize=TextUtils.TruncateAt.END
+        },ww())
+        pad.addView(rail,FrameLayout.LayoutParams(-1,-2,Gravity.CENTER))
+        pad.contentDescription=tr("$current. Меню навигации. Нажмите, чтобы открыть меню.",
+            "$current. Navigation menu. Activate to open menu.")
+        root.addView(lane,ww())
+        SparkCompactNavigation.hideWhileKeyboard(root,lane)
+    }
+
     /** One shared shell for the two conversations and the persistent Agent.
-     * The bottom destinations are the only mode navigation. */
+     * Ordinary chrome is unchanged; optional gestures use dedicated lanes. */
     private fun header(parent:LinearLayout,title:String,sub:String?=null,
                        back:Boolean=false,left:()->Unit={openHistory()},right:(()->Unit)?=null,agentHeader:Boolean=false,
                        temporaryHeader:Boolean=false) {
+        if(!back&&!temporaryHeader&&gestureNavigationHere()){
+            renderGestureHeader(parent,title,sub,agentHeader);return
+        }
         val bar=SparkCompactNavigation.headerBar(this,colors.bg,colors.line)
         val navigation=icon(if(back)"back" else "history",if(back)tr("Назад","Back") else tr("История чатов","Chat history"),
             action=left)
@@ -1103,6 +1247,7 @@ class MainActivity : Activity() {
 
     /** Chat and Agent are the only top-level destinations. */
     private fun renderBottomNavigation(root:LinearLayout){
+        if(gestureNavigationHere()){renderGestureDock(root);return}
         val bar=SparkCompactNavigation.bottomBar(this,isAgentChat(),darkMode,colors.ink,colors.muted,colors.bg,medium(),
             onChats={openOrdinaryChats(forceChat=true)},onAgent={openAgent()})
         root.addView(bar,ww())
@@ -1486,7 +1631,7 @@ class MainActivity : Activity() {
         val root=base(reuseChatHost)
         if(isAgentChat(chat.id)){
             header(root,tr("Агент","Agent"),agentHeader=true)
-            if(headerMascot==null){
+            if(headerMascot==null&&!gestureNavigationHere()){
                 // Keep the title/action geometry independent of accessible
                 // font scale, without losing the same native animated mascot.
                 val identity=row().apply{setPaddingRelative(dp(22),0,dp(22),0)}
@@ -2010,7 +2155,8 @@ class MainActivity : Activity() {
                     // A real combined schedule + current forecast has two independent receipts.
                     // Never hide the local schedule's success/refusal just because a weather card exists.
                     val scheduled=if(isAgentChat())preceding.lastOrNull()?.takeIf{it.role=="user"&&it.attachments.isEmpty()}
-                        ?.let{AgentActionIntent.parse(it.text) as? AgentActionIntent.ScheduleWeather} else null
+                        ?.let{(AgentActionIntent.parse(it.text) as? AgentActionIntent.ScheduleWeather)
+                            ?:WeatherScheduleFlow.followup(preceding.dropLast(1),it)} else null
                     val scheduleReceipt=scheduled?.takeIf{it.currentWeather}?.let{msg.text.substringBefore("\n\n").trim()}.orEmpty()
                     if(scheduleReceipt.isNotBlank())addMarkdown(parent,scheduleReceipt,msg.id+"-schedule",false,false)
                     parent.addView(WeatherForecastCard.make(this,weather,darkMode,sans),ww())
@@ -4484,6 +4630,13 @@ class MainActivity : Activity() {
                         openSettings()
                     }else toast(tr("Не удалось сохранить стиль","Could not save interface style"))
                 }.show()
+        }
+        settingSwitch(aesthetics,"history",tr("Навигация без кнопок","Gesture navigation"),
+            tr("Чат и Агент: свайп по верхней или нижней полосе. Вниз сверху — история, вверх снизу — файлы. Касание открывает меню. Временный чат сохраняет обычные кнопки.",
+                "Chat and Agent: swipe on the top or bottom lane. Down from the top opens history; up from the bottom opens files. Tap for the menu. Temporary chats keep ordinary buttons."),
+            gestureNavigationPreferred()){enabled->
+            if(!saveGestureNavigation(enabled))toast(tr("Не удалось сохранить режим","Could not save navigation mode"))
+            openSettings()
         }
         val language=SparkLocale.current(this)
         setting(aesthetics,"globe",tr("Язык интерфейса","Interface language"),SparkLocale.title(this,language)){

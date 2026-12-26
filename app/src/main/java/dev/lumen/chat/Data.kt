@@ -229,13 +229,14 @@ data class WeatherChatCard(
     val minC: Double? = null,
     val maxC: Double? = null,
     val humidityPercent: Double? = null,
-    val precipitationMaxPercent: Double? = null
+    val precipitationMaxPercent: Double? = null,
+    val cityId: Long? = null // Public geocoder ID; no coordinates/private GPS.
 )
 
 /** Strictly bounded historical snapshot. No coordinates, API key, query or arbitrary URL. */
 internal fun validatedWeatherCard(value: WeatherChatCard?): WeatherChatCard? {
     value ?: return null
-    if (value.sourceUrl != "https://open-meteo.com/") return null
+    if (value.sourceUrl != "https://open-meteo.com/" || value.cityId?.let{it<=0L}==true) return null
     fun label(raw: String, max: Int): String? {
         if (raw.length !in 1..max || webUnsafeText.containsMatchIn(raw) || passportSecretLike.containsMatchIn(raw))
             return null
@@ -414,7 +415,8 @@ data class ChatMessage(
     val chatArtifactBatch:List<ChatArtifactDescriptor> = emptyList(),
     val awaitingArtifactFormats:List<String> = emptyList(),
     val unifiedScope:String?=null,
-    val generatedImage:GeneratedChatImage?=null
+    val generatedImage:GeneratedChatImage?=null,
+    val weatherSchedulePending:WeatherSchedulePending?=null
 )
 
 /** The permanent Agent uses a dedicated project memory scope and one conversation. */
@@ -1766,6 +1768,7 @@ private fun WeatherChatCard.json(): JSONObject = JSONObject().apply {
     put("feelsLikeC", feelsLikeC); put("windKmh", windKmh); put("observedAt", observedAt)
     put("timeZone", timeZone); put("sourceUrl", sourceUrl)
     put("minC",minC);put("maxC",maxC);put("humidityPercent",humidityPercent);put("precipitationMaxPercent",precipitationMaxPercent)
+    cityId?.let{put("cityId",it)}
 }
 
 private fun JSONObject.weatherCard(): WeatherChatCard? {
@@ -1781,7 +1784,8 @@ private fun JSONObject.weatherCard(): WeatherChatCard? {
         observedAt = string("observedAt"), timeZone = string("timeZone"),
         sourceUrl = string("sourceUrl") ?: return null,
         minC=number("minC"),maxC=number("maxC"),humidityPercent=number("humidityPercent"),
-        precipitationMaxPercent=number("precipitationMaxPercent")
+        precipitationMaxPercent=number("precipitationMaxPercent"),
+        cityId=if(isNull("cityId"))null else (opt("cityId") as? Number)?.toString()?.toLongOrNull()?:return null
     ))
 }
 
@@ -1871,6 +1875,7 @@ private fun ChatMessage.json(): JSONObject = JSONObject().apply {
         validatedAnswerPassport(answerPassport)?.let { put("answerPassport", it.json()) }
         validatedWeatherCard(weatherCard)?.let { put("weatherCard", it.json()) }
         if (awaitingWeatherCity && weatherCard == null) put("awaitingWeatherCity", true)
+        if(weatherCard==null&&answerPassport==null)WeatherSchedulePending.validated(weatherSchedulePending)?.let{put("weatherSchedulePending",it.toJson())}
         validatedGeneratedImage(generatedImage)?.let{put("generatedImage",it.json())}
         val generated=generatedChatArtifacts()
         if(generated.size>1)put("chatArtifactBatch",JSONArray(generated.map{it.json()}))
@@ -1918,7 +1923,9 @@ private fun JSONObject.message() = ChatMessage(
     timerReceipt=if(optString("role")=="assistant")optJSONObject("timerReceipt")?.let(SparkTimerReceipt::fromJson) else null,
     boundWebEvidence=optString("role")=="assistant"&&opt("boundWebEvidence")==true,
     unifiedScope=(opt("unifiedScope") as? String)?.takeIf(UnifiedConversation::validScope),
-    generatedImage=if(opt("role")=="assistant")optJSONObject("generatedImage")?.generatedImage() else null
+    generatedImage=if(opt("role")=="assistant")optJSONObject("generatedImage")?.generatedImage() else null,
+    weatherSchedulePending=if(optString("role")=="assistant"&&optJSONObject("weatherCard")==null&&optJSONObject("answerPassport")==null)
+        optJSONObject("weatherSchedulePending")?.let(WeatherSchedulePending::fromJson) else null
 )
 
 /** Deterministic local context preparation, with no network calls or saved model-generated summary. */
@@ -1960,10 +1967,10 @@ object ContextBuilder {
                 }
                 if(!message.boundWebEvidence&&message.webSources.isEmpty()&&message.researchPlan.isEmpty()&&message.answerPassport==null&&message.weatherCard==null&&
                     message.generationProgress.isEmpty()&&message.routeCard==null&&!message.awaitingWeatherCity&&!message.hasGeneratedChatArtifacts()&&
-                    message.awaitingArtifactFormat==null&&message.awaitingArtifactFormats.isEmpty()&&message.calculatorValue==null&&message.alarmReceipt==null&&message.timerReceipt==null&&message.generatedImage==null)message
+                    message.awaitingArtifactFormat==null&&message.awaitingArtifactFormats.isEmpty()&&message.calculatorValue==null&&message.alarmReceipt==null&&message.timerReceipt==null&&message.generatedImage==null&&message.weatherSchedulePending==null)message
                 else message.copy(text=text,webSources=emptyList(),boundWebEvidence=false,researchPlan="",answerPassport=null,weatherCard=null,
                     generationProgress=emptyList(),routeCard=null,awaitingWeatherCity=false,chatArtifact=null,chatArtifactBatch=emptyList(),
-                    awaitingArtifactFormat=null,awaitingArtifactFormats=emptyList(),calculatorValue=null,alarmReceipt=null,timerReceipt=null,generatedImage=null)
+                    awaitingArtifactFormat=null,awaitingArtifactFormats=emptyList(),calculatorValue=null,alarmReceipt=null,timerReceipt=null,generatedImage=null,weatherSchedulePending=null)
             }
             projection[index]=clean
             return clean

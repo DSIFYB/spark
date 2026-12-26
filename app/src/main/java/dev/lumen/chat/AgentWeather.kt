@@ -141,7 +141,7 @@ internal object AgentWeather {
         require(city.latitude.isFinite() && city.longitude.isFinite() && city.latitude in -90.0..90.0 && city.longitude in -180.0..180.0)
         return "https://api.open-meteo.com/v1/forecast?latitude=${city.latitude}&longitude=${city.longitude}&current=temperature_2m,apparent_temperature,weather_code,relative_humidity_2m,wind_speed_10m&daily=temperature_2m_min,temperature_2m_max,precipitation_probability_max&timezone=auto&forecast_days=1&temperature_unit=celsius&wind_speed_unit=kmh"
     }
-    fun parseCities(j:JSONObject):List<WeatherCity> {val a=j.optJSONArray("results")?:JSONArray();return (0 until minOf(a.length(),20)).mapNotNull{runCatching{WeatherCity.parse(a.getJSONObject(it))}.getOrNull()}.distinctBy{it.id}}
+    fun parseCities(j:JSONObject,deduplicate:Boolean=true):List<WeatherCity> {val a=j.optJSONArray("results")?:JSONArray();val rows=(0 until minOf(a.length(),20)).mapNotNull{runCatching{WeatherCity.parse(a.getJSONObject(it))}.getOrNull()};return if(deduplicate)rows.distinctBy{it.id} else rows}
     fun search(name:String,call:WeatherCall)=parseCities(call.get(searchUrl(name)))
     fun forecast(city:WeatherCity,call:WeatherCall)=WeatherForecast.parse(city,call.get(forecastUrl(city)))
 }

@@ -176,7 +176,7 @@ internal sealed class AgentActionIntent {
     data object ListSchedule:AgentActionIntent()
     data object ListWeather:AgentActionIntent()
     data object CancelWeather:AgentActionIntent()
-    data class ScheduleWeather(val prefill:WeatherSchedulePrefill?,val replace:Boolean=false,val currentWeather:Boolean=false):AgentActionIntent()
+    data class ScheduleWeather(val prefill:WeatherSchedulePrefill?,val replace:Boolean=false,val currentWeather:Boolean=false,val confirmedCityId:Long?=null):AgentActionIntent()
 
     companion object {
         private val remember=Regex("""(?ius)^\s*(?:пожалуйста[, ]+)?(?:запомни|сохрани в памяти|remember)\s*(?::\s*|,\s*что\s+|\s+that\s+)(.*?)\s*$""")
@@ -253,9 +253,14 @@ internal sealed class AgentActionIntent {
             if(!consumeDraft||thread.temporary)return null
             val latest=messages.lastOrNull()?.takeIf{it.role=="user"&&it.attachments.isEmpty()&&it.text==thread.draft.trim()}?:return null
             if(messages.dropLast(1)!=thread.messages)return null
-            val parsed=parse(latest.text)?:return null
+            val parsed=parse(latest.text)?:if(isPermanentAgent(thread))WeatherScheduleFlow.followup(thread.messages,latest) else null
+            parsed?:return null
             if(!isPermanentAgent(thread)&&parsed !is Remember&&parsed!=ListMemory)return null
-            return if(parsed is Remember)Remember(ChatRememberPolicy.resolve(parsed.text,thread.messages)) else parsed
+            return when(parsed){
+                is Remember->Remember(ChatRememberPolicy.resolve(parsed.text,thread.messages))
+                is ScheduleWeather->WeatherScheduleFlow.withRecent(parsed,thread.messages)
+                else->parsed
+            }
         }
     }
 }

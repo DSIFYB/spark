@@ -4,7 +4,8 @@ import java.util.Locale
 
 /** Local commands have an explicit user-turn authorization and an actual result.
  * No model, hidden search, fresh location lookup on lists, or arbitrary evaluation. */
-internal data class AgentActionResult(val text:String,val successful:Boolean=true,val resolvedCity:WeatherCity?=null,val weatherCard:WeatherChatCard?=null)
+internal data class AgentActionResult(val text:String,val successful:Boolean=true,val resolvedCity:WeatherCity?=null,val weatherCard:WeatherChatCard?=null,
+                                      val weatherScheduleChoices:List<WeatherScheduleChoice>?=null)
 
 /** The pure action seam makes schedule resolution, permission handling and
  * actual durable mutation testable without Android or a live provider. */
@@ -62,19 +63,36 @@ internal object AgentActionLogic {
         val hour=p.hour?:return AgentActionResult("Во сколько присылать прогноз?",false)
         val minute=p.minute?:return AgentActionResult("Во сколько присылать прогноз?",false)
         if(!WeatherRecurrence.valid(p.weekdaysMask))return AgentActionResult("Уточни дни недели для прогноза.",false)
+        if(command.confirmedCityId?.let{it<=0L||p.city==null}==true)return AgentActionResult("Не удалось подтвердить город расписания.",false)
         if(!notifications&&!command.currentWeather)return AgentActionResult("Прогноз не назначен: Android не разрешает уведомления Spark. Включи их в системных настройках и повтори команду. Прежнее расписание не изменено.",false)
-        val city=if(p.city==null) selected?:return AgentActionResult("Для какого города нужен регулярный прогноз?",false) else {
+        val city=if(p.city==null) selected?:return AgentActionResult("Для какого города нужен регулярный прогноз ${WeatherRecurrence.label(p.weekdaysMask)} в ${time(hour,minute)}? Напиши только название города.",false,weatherScheduleChoices=emptyList()) else {
             if(safePublicSearchText("weather "+p.city,1000)==null)
                 return AgentActionResult("Укажи только публичное название города и регион.",false)
             val (name,qualifiers)=WeatherIntent.cityParts(p.city)?:return AgentActionResult("Уточни название города и регион.",false)
             check();progress("Ищу город")
-            val ranked=WeatherCityRanking.rank(name,qualifiers,search(name))
+            val raw=search(name)
             check()
-            ranked.selected?:return AgentActionResult(when{
-                ranked.qualifierMismatch->"Не нашёл город «$name» в указанном регионе или стране."
-                ranked.suggestions.isNotEmpty()->"Уточни город для регулярного прогноза. Повтори команду с одним вариантом:\n"+ranked.suggestions.joinToString("\n"){ "• "+it.label }
-                else->"Не нашёл город «$name». Уточни название и повтори команду."
-            },false)
+            val safe=raw.groupBy{it.id}.values.mapNotNull{it.distinct().singleOrNull()}
+            val ranked=WeatherCityRanking.rank(name,qualifiers,safe)
+            val exact=command.confirmedCityId?.let{WeatherCityRanking.exactIdentity(name,qualifiers,it,raw)}
+            val city=if(command.confirmedCityId!=null)exact else ranked.selected
+            city?:run{
+                // The exact ID from a verified card/explicit choice must not
+                // silently change to another locality if the service changed.
+                val alternatives=(if(command.confirmedCityId!=null)listOfNotNull(ranked.selected)+ranked.suggestions else ranked.suggestions)
+                    .mapNotNull(WeatherScheduleFlow::choice).distinctBy{it.id}.take(3)
+                val choices=alternatives.filter{c->alternatives.count{WeatherIntent.normalized(it.label)==WeatherIntent.normalized(c.label)}==1}
+                val description=when{
+                    command.confirmedCityId!=null->"Не удалось подтвердить прежний город. Выбери место явно."
+                    ranked.qualifierMismatch->"Не нашёл город «$name» в указанном регионе или стране."
+                    ranked.unresolvedSameLabel->"Найдены разные места с одинаковым названием. Уточни район или ближайший город."
+                    choices.isNotEmpty()->"Уточни город для регулярного прогноза."
+                    else->"Не нашёл город «$name». Уточни название."
+                }
+                val ask=if(choices.isEmpty())"Напиши только название города и регион." else
+                    "Напиши номер варианта или название города:\n"+choices.mapIndexed{i,c->"${i+1}. ${c.label}"}.joinToString("\n")
+                return AgentActionResult("$description Время сохраняю: ${WeatherRecurrence.label(p.weekdaysMask)} в ${time(hour,minute)} (время телефона).\n$ask",false,weatherScheduleChoices=choices)
+            }
         }
         check()
         if(!notifications)return AgentActionResult("Расписание не изменено: Android не разрешает уведомления Spark. Включи их в системных настройках и повтори команду.",false,city)

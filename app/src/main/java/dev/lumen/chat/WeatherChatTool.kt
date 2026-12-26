@@ -22,7 +22,7 @@ internal sealed class WeatherChatResult {
     data class Unavailable(val message:String):WeatherChatResult()
     /** Persist only this real, human-readable result. Never append model-generated forecasts. */
     val card:WeatherChatCard? get()=when(this){
-        is Forecast->with(value){validatedWeatherCard(WeatherChatCard(city.label,temperature,weatherCondition(condition),feels,wind,localTime,timeZone, minC=min,maxC=max,humidityPercent=humidity,precipitationMaxPercent=rain))}
+        is Forecast->with(value){validatedWeatherCard(WeatherChatCard(city.label,temperature,weatherCondition(condition),feels,wind,localTime,timeZone, minC=min,maxC=max,humidityPercent=humidity,precipitationMaxPercent=rain,cityId=city.id))}
         else->null
     }
     val text:String get()=when(this){

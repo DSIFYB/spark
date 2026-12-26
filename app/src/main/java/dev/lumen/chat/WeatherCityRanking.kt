@@ -105,11 +105,21 @@ internal object WeatherCityRanking {
         }
         return RankedCityChoice(null,sorted(output).take(3),exact,unresolved)
     }
+    private fun qualifiersMatch(city:WeatherCity,qualifiers:List<String>)=qualifiers.all{q->
+        val key=WeatherIntent.regionQualificationKey(q)
+        if(key!=null)key==WeatherIntent.regionQualificationKey(city.region) else norm(q) in tags(city)
+    }
+    fun exactIdentity(name:String,qualifiers:List<String>,id:Long,raw:List<WeatherCity>):WeatherCity? {
+        val sameId=raw.filter{it.id==id}.distinct()
+        val city=sameId.singleOrNull()?.takeIf{WeatherIntent.placeNameKey(it.name)==WeatherIntent.placeNameKey(name)&&qualifiersMatch(it,qualifiers)}?:return null
+        // A numbered, district-qualified choice must keep that verified
+        // district visible in the actual saved schedule and success receipt.
+        val district=listOf(city.admin2,city.admin3).firstOrNull{d->d.isNotBlank()&&
+            norm(d) !in setOf(norm(city.name),norm(city.region),norm(city.country))&&qualifiers.any{norm(it)==norm(d)}}
+        return if(district!=null)city.copy(displayDistrict=district)else city
+    }
     fun rank(name:String,qualifiers:List<String>,raw:List<WeatherCity>):RankedCityChoice{
-        val filtered=raw.distinctBy{it.id}.filter{city->qualifiers.all{q->
-            val key=WeatherIntent.regionQualificationKey(q)
-            if(key!=null)key==WeatherIntent.regionQualificationKey(city.region) else norm(q) in tags(city)
-        }}
+        val filtered=raw.distinctBy{it.id}.filter{city->qualifiersMatch(city,qualifiers)}
         // Never suggest a place outside the explicitly named region/country
         // as if it were the answer. A new user clarification may remove or
         // change the qualifier, but the ranking cannot bypass it.
