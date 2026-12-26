@@ -137,3 +137,14 @@ UI отображает снимок, не выполняет запрос и н
 - `Reasoning.kt`: `ModelProvider` (фиксированные адреса) и `TookenCatalog` (профили 17 ID из предоставленной конфигурации, без ключей). `Api.kt` читает реальный `/models`; дополнительные поля схемы Tooken применяются только к его точному endpoint. Статический каталог не подтверждает native tools/vision. `ReasoningProfiles` сохраняет разные уровни по модели/адресу и не отправляет запрещённые поля.
 - `Data.kt`: атомарная v2-карта `ScopedCredentials`, шифрование каждой записи AES/GCM тем же Android Keystore и AAD scope, миграция legacy без потери старого ciphertext, scoped delete. `connectionChoices` в settings сохраняет отдельные несекретные model/effort/temperature; остальные настройки глобальные. `ChatStore.apiKeyFor` — обязательный путь для замороженного адреса.
 - `MainActivity`: явный выбор провайдера и повторная проверка API, защитный busy/refresh и согласие передачи истории тому же endpoint/key snapshot. `WorkActivity`, `WorkService`, редакторы и `ArenaActivity` используют сохранённые endpoint, изолированные ключи и scope, без автоматического перенацеливания. При ошибке сохранения UI заново считывает подтверждённое disk state; настоящий ответ не переносится между провайдерами.
+
+### 3.6: генерация изображений
+
+`MainActivity.openImageSettings` → `ChatStore.saveImageSettings` (отдельный зашифрованный ключ и ревизия).
+Новый явный растровый запрос → `SparkImageIntent` → `GenerationRunner` → нативный или
+fallback `generate_image` с пустыми аргументами → повторная сверка ревизии в `GenerationService` →
+`TookenImageClient` (один POST без повторов/редиректов) → `GeneratedImageStore` (валидация PNG,
+Android-декодирование, атомарный файл) → `GenerationWorkerStorage` → `ChatMessage.generatedImage`.
+`MainActivity` открывает проверенный PNG локально и сохраняет оригинал через SAF. Контекст чата не
+передаёт полученный PNG или его локальные идентификаторы модели. Незакреплённые файлы удаляются после
+отмены или при первом безопасном запуске процесса, потерянные ссылки — после подтверждённой правки/удаления.

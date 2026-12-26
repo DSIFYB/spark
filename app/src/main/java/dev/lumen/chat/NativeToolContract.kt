@@ -10,7 +10,7 @@ internal data class NativeToolMode(val definitions: JSONArray, val allowCalls: B
 /** Closed wire-level catalog. Tool arguments and user authorization are still
  * checked separately by the tool protocol and the runner. */
 internal object NativeToolContract {
-    private val catalog = setOf("weather", "search", "read_page", "calculator", "route", "agent_action", "document_inspect", "document_read", "document_search", "workspace_task")
+    private val catalog = setOf("weather", "search", "read_page", "calculator", "route", "agent_action", "document_inspect", "document_read", "document_search", "workspace_task", "generate_image")
     private val callId = Regex("[A-Za-z0-9_-]{1,128}")
     const val MAX_ARGUMENTS_CHARS = 24_576
 

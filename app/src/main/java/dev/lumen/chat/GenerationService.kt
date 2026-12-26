@@ -38,6 +38,7 @@ internal object GenerationCoordinator {
         for(id in ids)ledger.mutateIfIdle(listOf(id)){
             try{if(store.recoverPartialGeneration(id))restored++}catch(_:Exception){unreadable++}
         }
+        if(ledger.activeCount()==0)runCatching{store.pruneGeneratedImages()}
         recoveryDone=true
         PartialRecoveryReport(restored,unreadable)
     }
@@ -151,6 +152,7 @@ class GenerationService : Service() {
                 // plain text message. If a tool needs them, the runner will
                 // handle that exact reader failure, not call it a chat crash.
                 val importer by lazy(LazyThreadSafetyMode.NONE){AttachmentImporter(app)}
+                val imageStore by lazy(LazyThreadSafetyMode.NONE){GeneratedImageStore(app)}
                 val documentReader by lazy(LazyThreadSafetyMode.NONE){DocumentAccess(app,cancellationCheck=job.call::check)}
                 val backend=GenerationBackend(
                     partialSink=ChatGenerationCheckpoint(store,job.request,job.assistantId),
@@ -311,6 +313,26 @@ class GenerationService : Service() {
                     },
                     createArtifact={ draft -> ChatArtifact.create(app,draft) },
                     discardArtifact={ record -> ChatArtifact.discard(app,record) },
+                    generateImage={ choice,brief,call->
+                        val ticket=SparkApiDiagnostics.beginLocalAction("generate_image")
+                        try{
+                            call.check()
+                            val connection=store.imageConnection(choice)
+                                ?:throw SparkImageFailure("Настройки изображения изменились или ключ недоступен. Запрос не отправлен.","key_rejected")
+                            val secret=job.request.config.apiKey.trim()
+                            if(brief.contains(connection.apiKey)||secret.isNotBlank()&&brief.contains(secret))
+                                throw SparkImageFailure("Описание для генерации содержит ключ. Запрос не отправлен.","rejected")
+                            call.check()
+                            val bytes=TookenImageClient.generate(connection,brief,call,{SparkApiDiagnostics.status(ticket,it)})
+                            imageStore.save(bytes,call).also{SparkApiDiagnostics.finishLocalAction(ticket,"ok","completed")}
+                        }catch(e:Exception){
+                            val stop=e is java.util.concurrent.CancellationException
+                            SparkApiDiagnostics.finishLocalAction(ticket,if(stop)"cancelled" else "error",
+                                if(stop)"cancelled" else (e as? SparkImageFailure)?.diagnosticCode?:"execution_failed")
+                            throw e
+                        }
+                    },
+                    discardImage={record->store.pruneGeneratedImages(setOf(record.id))},
                     calculatorAvailable=NativeCalculator::isAvailable,
                     modelCalculate={ expression,call ->
                         call.check()

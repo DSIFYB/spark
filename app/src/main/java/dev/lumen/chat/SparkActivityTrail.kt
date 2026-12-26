@@ -60,6 +60,8 @@ internal object SparkActivityTrail {
             "Калькулятор вернул ошибку"->step(Kind.CALCULATE,s,"Calculation failed",Mark.FAILED)
             "Готовлю содержимое файла","Готовлю содержимое файлов"->step(Kind.WRITE,s,"Preparing file contents")
             "Исправляю формат документа"->step(Kind.WRITE,s,"Correcting document format")
+            "Создаю изображение"->step(Kind.FILE,s,"Generating an image")
+            "Изображение готово"->step(Kind.FILE,s,"Image ready",Mark.DONE)
             "Создаю файл"->step(Kind.FILE,s,"Creating a file")
             "Создаю файлы"->step(Kind.FILE,s,"Creating files")
             "Файл готов"->step(Kind.FILE,s,"File ready",Mark.DONE)

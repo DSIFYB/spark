@@ -199,7 +199,7 @@ internal object SparkApiDiagnostics {
         }
     }}
     private val actionNames=setOf("alarm","timer","weather","search","calculator","route","agent_action",
-        "memory","schedule","work_tool","document","delegate","terminal","read_page","file_read","file_write","file_list","file_patch","quickjs","document_inspect","document_read","document_search","chat_worker")
+        "memory","schedule","work_tool","document","delegate","terminal","read_page","file_read","file_write","file_list","file_patch","quickjs","document_inspect","document_read","document_search","chat_worker","generate_image")
     private val actionOutcomes=setOf("ok","error","cancelled","rejected","not_confirmed")
     private val detailCodes=setOf("model_no_confirmation","model_no_tool_call","permission_denied",
         "registration_failed","provider_failure","validation_failed","execution_failed","cancelled",

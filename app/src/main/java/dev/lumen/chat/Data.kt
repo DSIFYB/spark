@@ -413,7 +413,8 @@ data class ChatMessage(
     val boundWebEvidence:Boolean=false,
     val chatArtifactBatch:List<ChatArtifactDescriptor> = emptyList(),
     val awaitingArtifactFormats:List<String> = emptyList(),
-    val unifiedScope:String?=null
+    val unifiedScope:String?=null,
+    val generatedImage:GeneratedChatImage?=null
 )
 
 /** The permanent Agent uses a dedicated project memory scope and one conversation. */
@@ -591,6 +592,9 @@ class ChatStore private constructor(context: Context, private val keyOverride: (
     private val projects = File(dir, "projects")
     private val settingsFile = File(dir, "settings.json")
     private val keyFile = File(dir, "credential.json")
+    private val imageSettingsFile = File(dir, "image_generator_v1.json")
+    private val generatedImages = File(dir, "generated_images_v1")
+    private val imageCredentialScope = "spark-image-v1:" + TookenImageClient.BASE
     private val memoryFile = File(dir, "memory.json")
     private val chatMemoryDir = File(dir,"chat_context_memory")
     private val profileMemoryFile = File(dir,"profile_memory.json")
@@ -670,6 +674,58 @@ class ChatStore private constructor(context: Context, private val keyOverride: (
         val updated=ScopedCredentials.update(old,scope,record)
         require(updated.toString().toByteArray(Charsets.UTF_8).size<=ScopedCredentials.MAX_BYTES){"Хранилище ключей переполнено"}
         write(keyFile,updated)
+    }
+
+    /** One atomic opt-in snapshot independent of the selected chat service.
+     * The image envelope never consults or modifies credential.json. */
+    private fun imageRecord():JSONObject?=try{
+        JSONObject(String(ConfirmedFileCommit.readBounded(imageSettingsFile,65_536),Charsets.UTF_8)).also{
+            require(it.opt("version")==1&&it.keys().asSequence().toSet()==setOf("version","enabled","model","revision","credential")&&
+                it.opt("enabled") is Boolean&&SparkImageModel.fromId(it.opt("model"))!=null&&
+                (it.opt("revision") as? String)?.let(::validLocalId)==true&&
+                (it.isNull("credential")||it.optJSONObject("credential")?.opt("scope")==imageCredentialScope))
+        }
+    }catch(e:FileNotFoundException){
+        if(imageSettingsFile.exists()||File(imageSettingsFile.path+".bak").exists())throw e
+        null
+    }
+
+    private fun imageSettings(row:JSONObject?):SparkImageSettings {
+        if(row==null)return SparkImageSettings()
+        return SparkImageSettings(row.getBoolean("enabled"),requireNotNull(SparkImageModel.fromId(row.opt("model"))),
+            row.optJSONObject("credential")!=null,row.getString("revision"))
+    }
+    internal fun imageSettings():SparkImageSettings=synchronized(lock){
+        imageSettings(imageRecord())
+    }
+
+    /** null key preserves the existing ciphertext; blank explicitly removes it. */
+    internal fun saveImageSettings(enabled:Boolean,model:SparkImageModel,replacementKey:String?){
+        synchronized(lock){
+            val old=imageRecord()
+            val credential=when {
+                replacementKey==null->old?.optJSONObject("credential")
+                replacementKey.isBlank()->null
+                else->{
+                    require(TookenImageClient.validKey(replacementKey)){"Некорректный ключ изображений"}
+                    ScopedCredentials.encrypt(imageCredentialScope,replacementKey,key(true))
+                }
+            }
+            require(!enabled||credential!=null){"Для генерации нужен отдельный ключ Tooken"}
+            write(imageSettingsFile,JSONObject().put("version",1).put("enabled",enabled).put("model",model.id)
+                .put("revision",newLocalId()).put("credential",credential?:JSONObject.NULL))
+        }
+    }
+    internal fun imageConnection(snapshot:SparkImageSettings):SparkImageConnection?=synchronized(lock){
+        try {
+            val row=imageRecord()?:return@synchronized null
+            val actual=imageSettings(row)
+            if(!actual.enabled||!actual.hasKey||actual!=snapshot)return@synchronized null
+            val record=row.optJSONObject("credential")?:return@synchronized null
+            val secret=ScopedCredentials.decrypt(record,imageCredentialScope,key(false))
+            if(!TookenImageClient.validKey(secret))return@synchronized null
+            SparkImageConnection(actual.model,secret)
+        }catch(_:Exception){null}
     }
 
     private fun readCredentials():JSONObject?=try{
@@ -852,7 +908,7 @@ class ChatStore private constructor(context: Context, private val keyOverride: (
         if(value.temporary){
             require(temporaryChats.containsKey(temp)&&value.projectId==null&&!value.chatPinned&&
                 value.pinnedMessageIds.isEmpty()&&value.draftAttachments.isEmpty()&&
-                value.messages.all{it.attachments.isEmpty()&&!it.hasGeneratedChatArtifacts()}&&value.id!=AGENT_CHAT_ID){"Временный чат недоступен"}
+                value.messages.all{it.attachments.isEmpty()&&!it.hasGeneratedChatArtifacts()&&it.generatedImage==null}&&value.id!=AGENT_CHAT_ID){"Временный чат недоступен"}
             temporaryChats[temp]=value
             return@synchronized
         }
@@ -1046,6 +1102,20 @@ class ChatStore private constructor(context: Context, private val keyOverride: (
         ConfirmedFileCommit.deleteConfirmed(File(chatMemoryDir,"$id.json"))
         ConfirmedFileCommit.deleteConfirmed(partialFile(id))
         purgeUnreferencedImages(removed?.allAttachments().orEmpty())
+        pruneGeneratedImages(removed?.generatedImageIds().orEmpty())
+    }
+
+    /** Reclaim only old file families after a confirmed history removal, or
+     * during first process boot with no active generation. On any unreadable
+     * chat keep all candidate files instead of guessing its references. */
+    internal fun pruneGeneratedImages(candidates:Set<String>?=null)=synchronized(lock){
+        val known=candidates?:generatedImages.listFiles().orEmpty().map{it.name.removeSuffix(".new").removeSuffix(".bak")}.toSet()
+        val todo=known.filter(::validLocalId).toSet()
+        if(todo.isEmpty())return@synchronized
+        val retained=try{
+            readLocalRecords(chats,{true},::getChat,strict=true).flatMap{it.generatedImageIds()}.toSet()
+        }catch(_:Exception){return@synchronized}
+        (todo-retained).forEach{id->runCatching{ConfirmedFileCommit.deleteConfirmed(File(generatedImages,id))}}
     }
 
     fun listProjects(): List<ChatProject> = synchronized(lock) {
@@ -1514,6 +1584,10 @@ private fun normalizedProjectFiles(files: List<ChatAttachment>): List<ChatAttach
 private fun ChatThread.allAttachments(): List<ChatAttachment> =
     draftAttachments + messages.flatMap { it.attachments }
 
+internal fun ChatThread.generatedImageIds():Set<String> = messages.mapNotNull{
+    if(it.role=="assistant")validatedGeneratedImage(it.generatedImage)?.id else null
+}.toSet()
+
 private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else
     (0 until length()).mapNotNull { optJSONObject(it) }
 
@@ -1742,6 +1816,16 @@ private fun JSONObject.calculatorValue(): CalculatorChatValue? {
     return validatedCalculatorChatValue(CalculatorChatValue(numerator, denominator))
 }
 
+private fun GeneratedChatImage.json():JSONObject=JSONObject()
+    .put("id",id).put("width",width).put("height",height).put("sizeBytes",sizeBytes).put("sha256",sha256)
+
+private fun JSONObject.generatedImage():GeneratedChatImage?{
+    if(keys().asSequence().toSet()!=setOf("id","width","height","sizeBytes","sha256"))return null
+    return validatedGeneratedImage(GeneratedChatImage(
+        opt("id") as? String?:return null,opt("width") as? Int?:return null,opt("height") as? Int?:return null,
+        opt("sizeBytes") as? Int?:return null,opt("sha256") as? String?:return null))
+}
+
 private fun ChatMessage.json(): JSONObject = JSONObject().apply {
     put("id", id); put("role", role)
     unifiedScope?.takeIf(UnifiedConversation::validScope)?.let{put("unifiedScope",it)}; put("text", text); put("createdAt", createdAt)
@@ -1755,6 +1839,7 @@ private fun ChatMessage.json(): JSONObject = JSONObject().apply {
         validatedAnswerPassport(answerPassport)?.let { put("answerPassport", it.json()) }
         validatedWeatherCard(weatherCard)?.let { put("weatherCard", it.json()) }
         if (awaitingWeatherCity && weatherCard == null) put("awaitingWeatherCity", true)
+        validatedGeneratedImage(generatedImage)?.let{put("generatedImage",it.json())}
         val generated=generatedChatArtifacts()
         if(generated.size>1)put("chatArtifactBatch",JSONArray(generated.map{it.json()}))
         else generated.singleOrNull()?.let{put("chatArtifact",it.json())}
@@ -1800,7 +1885,8 @@ private fun JSONObject.message() = ChatMessage(
     alarmReceipt=if(optString("role")=="assistant")optJSONObject("alarmReceipt")?.let(SparkAlarmReceipt::fromJson) else null,
     timerReceipt=if(optString("role")=="assistant")optJSONObject("timerReceipt")?.let(SparkTimerReceipt::fromJson) else null,
     boundWebEvidence=optString("role")=="assistant"&&opt("boundWebEvidence")==true,
-    unifiedScope=(opt("unifiedScope") as? String)?.takeIf(UnifiedConversation::validScope)
+    unifiedScope=(opt("unifiedScope") as? String)?.takeIf(UnifiedConversation::validScope),
+    generatedImage=if(opt("role")=="assistant")optJSONObject("generatedImage")?.generatedImage() else null
 )
 
 /** Deterministic local context preparation, with no network calls or saved model-generated summary. */
@@ -1842,10 +1928,10 @@ object ContextBuilder {
                 }
                 if(!message.boundWebEvidence&&message.webSources.isEmpty()&&message.researchPlan.isEmpty()&&message.answerPassport==null&&message.weatherCard==null&&
                     message.generationProgress.isEmpty()&&message.routeCard==null&&!message.awaitingWeatherCity&&!message.hasGeneratedChatArtifacts()&&
-                    message.awaitingArtifactFormat==null&&message.awaitingArtifactFormats.isEmpty()&&message.calculatorValue==null&&message.alarmReceipt==null&&message.timerReceipt==null)message
+                    message.awaitingArtifactFormat==null&&message.awaitingArtifactFormats.isEmpty()&&message.calculatorValue==null&&message.alarmReceipt==null&&message.timerReceipt==null&&message.generatedImage==null)message
                 else message.copy(text=text,webSources=emptyList(),boundWebEvidence=false,researchPlan="",answerPassport=null,weatherCard=null,
                     generationProgress=emptyList(),routeCard=null,awaitingWeatherCity=false,chatArtifact=null,chatArtifactBatch=emptyList(),
-                    awaitingArtifactFormat=null,awaitingArtifactFormats=emptyList(),calculatorValue=null,alarmReceipt=null,timerReceipt=null)
+                    awaitingArtifactFormat=null,awaitingArtifactFormats=emptyList(),calculatorValue=null,alarmReceipt=null,timerReceipt=null,generatedImage=null)
             }
             projection[index]=clean
             return clean

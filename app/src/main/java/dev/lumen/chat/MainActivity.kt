@@ -55,6 +55,11 @@ class MainActivity : Activity() {
     private val disk = Executors.newSingleThreadExecutor()
     private val net = Executors.newCachedThreadPool()
     private lateinit var store:ChatStore
+    private var imageSettings=SparkImageSettings()
+    private var imageSettingsUnreadable=false
+    private var imageSettingsSaving=false
+    private data class ImageExport(val owner:String,val messageId:String,val imageId:String,val hash:String)
+    private var pendingImageExport:ImageExport?=null
     private lateinit var importer:AttachmentImporter
     private lateinit var settings:ChatSettings
     private var key = ""
@@ -391,6 +396,8 @@ class MainActivity : Activity() {
             ?:initialRoute.takeIf{restoredPage=="loading"})
         pendingProjectImportId=savedInstanceState?.getString("pending_project_import")?.takeIf(::validLocalId)
         pendingChatImportId=savedInstanceState?.getString("pending_chat_import")?.takeIf(::validLocalId)
+        savedInstanceState?.getStringArray("image_export")?.takeIf{it.size==4&&it.take(3).all(::validLocalId)&&
+            it[3].matches(Regex("[0-9a-f]{64}"))}?.let{pendingImageExport=ImageExport(it[0],it[1],it[2],it[3])}
         val workExport=savedInstanceState?.getStringArray("unified_artifact_export")
         if(workExport?.size==3&&workExport.all(::validLocalId))pendingUnifiedArtifact=UnifiedExport(workExport[0],workExport[1],workExport[2],savedInstanceState?.getBoolean("unified_export_original")==true)
         val exportChat=savedInstanceState?.getString("artifact_export_chat")?.takeIf(::validLocalId)
@@ -431,6 +438,7 @@ class MainActivity : Activity() {
                 importer=AttachmentImporter(applicationContext)
                 val s=store.settings()
                 val secret=store.apiKeyFor(s.baseUrl)
+                val loadedImageSettings=runCatching{store.imageSettings()}
                 // Read revision before disk history: a result committed between these
                 // two reads will be reconciled from the coordinator on the UI thread.
                 val loadedRevisions=GenerationCoordinator.snapshots().associate{it.chatId to it.revision}
@@ -464,6 +472,8 @@ class MainActivity : Activity() {
                 val loadedMemory=store.requestMemoryFor(s.baseUrl,preferred.id)
                 main {
                     settings=s.copy(reasoning=storedEffort(s.baseUrl,s.model,s.reasoning)); key=secret
+                    imageSettings=loadedImageSettings.getOrDefault(SparkImageSettings())
+                    imageSettingsUnreadable=loadedImageSettings.isFailure
                     models=TookenCatalog.models(s.baseUrl);catalogFromPreset=models.isNotEmpty()
                     memory=loadedMemory.context;profileMemory=loadedMemory.profile;memoryScope=preferred.projectId
                     memoryChatId=preferred.id;memoryEndpoint=s.baseUrl;memoryReady=true
@@ -535,6 +545,7 @@ class MainActivity : Activity() {
         (if(workController==null)pendingWorkHostState else workState)?.let{outState.putBundle("spark_work_state",it)}
         pendingProjectImportId?.let{outState.putString("pending_project_import",it)}
         pendingChatImportId?.let{outState.putString("pending_chat_import",it)}
+        pendingImageExport?.let{outState.putStringArray("image_export",arrayOf(it.owner,it.messageId,it.imageId,it.hash))}
         pendingUnifiedArtifact?.let{
             outState.putStringArray("unified_artifact_export",arrayOf(it.owner,it.task,it.file))
             outState.putBoolean("unified_export_original",it.original)
@@ -800,6 +811,7 @@ class MainActivity : Activity() {
                 "edit" -> {path(-7.5f,7.5f,-6f,2.3f,3.8f,-7.5f,7.5f,-3.8f,-2.3f,6f,-7.5f,7.5f);l(1.7f,-5.4f,5.4f,-1.7f)}
                 "check" -> path(-6f,0f,-2f,4f,6f,-4f)
                 "down" -> path(-4.5f,-2f,0f,2.5f,4.5f,-2f)
+                "image" -> {canvas.drawRoundRect(-8f,-7f,8f,7f,2f,2f,pen);canvas.drawCircle(-3.2f,-2.8f,1.3f,pen);path(-6.5f,5f,-1f,0f,2f,2.7f,5f,-.2f,8f,3.8f)}
                 "download" -> {l(0f,-8f,0f,4f);path(-5f,-1f,0f,4f,5f,-1f);path(-7f,4f,-7f,8f,7f,8f,7f,4f)}
                 "share" -> {l(-7f,1f,5f,-6f);l(-7f,1f,5f,7f);pen.style=Paint.Style.FILL;canvas.drawCircle(-7f,1f,2.1f,pen);canvas.drawCircle(5f,-6f,2.1f,pen);canvas.drawCircle(5f,7f,2.1f,pen)}
                 "settings" -> {canvas.drawCircle(0f,0f,5.3f,pen);canvas.drawCircle(0f,0f,2.0f,pen);l(0f,-8f,0f,-5.7f);l(0f,5.7f,0f,8f);l(-8f,0f,-5.7f,0f);l(5.7f,0f,8f,0f);l(4f,4f,6f,6f);l(-4f,-4f,-6f,-6f);l(4f,-4f,6f,-6f);l(-4f,4f,-6f,6f)}
@@ -1291,7 +1303,7 @@ class MainActivity : Activity() {
     }
 
     private fun requestUnifiedArtifactExport(owner:String,task:String,file:String,mime:String,name:String,original:Boolean=false){
-        if(pendingUnifiedArtifact!=null||pendingArtifactExport!=null||pendingWidgetExport!=null||pendingOriginalExport!=null)return
+        if(pendingImageExport!=null||pendingUnifiedArtifact!=null||pendingArtifactExport!=null||pendingWidgetExport!=null||pendingOriginalExport!=null)return
         pendingUnifiedArtifact=UnifiedExport(owner,task,file,original)
         try{
             startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{
@@ -1978,6 +1990,7 @@ class MainActivity : Activity() {
             val weather=validatedWeatherCard(msg.weatherCard)
             val route=validatedRouteCard(msg.routeCard)
             val generated=msg.generatedChatArtifacts()
+            val image=validatedGeneratedImage(msg.generatedImage)
             val alarm=msg.alarmReceipt?.takeIf{isAgentChat()}
             val timer=msg.timerReceipt?.takeIf{isAgentChat()}
             when{
@@ -1987,6 +2000,7 @@ class MainActivity : Activity() {
                     if(pendingAlarmReceiptAnimation==msg.id)pendingAlarmReceiptAnimation=null
                     parent.addView(SparkAlarmReceiptCard(this,alarm,darkMode,!motionOn(),SparkLocale.isEnglish(this),animate),ww())
                 }
+                image!=null->active?.id?.let{chatId->addGeneratedImage(parent,chatId,msg.id,image)}
                 generated.isNotEmpty()->active?.id?.let{chatId->generated.forEach{addChatArtifact(parent,chatId,msg.id,it)}}
                 weather!=null->{
                     // A real combined schedule + current forecast has two independent receipts.
@@ -2044,7 +2058,7 @@ class MainActivity : Activity() {
                     "Recovered fragment: response interrupted; action completion is unconfirmed."),13f,colors.muted),ww())
             if(index==last&&run==null&&partial&&!localAlarm)
                 parent.addView(buttonLink(tr("Продолжить ответ","Continue answer")){continuePartial(msg.id)},lp(-2,-2))
-            val canRetry=index==last&&run==null&&!localAlarm&&!partial
+            val canRetry=index==last&&run==null&&!localAlarm&&!partial&&image==null
             val owner=active?.id
             actions.addView(icon("more",tr("Действия с ответом","Response actions"),tint=colors.muted){
                 val entries=mutableListOf<Pair<String,()->Unit>>()
@@ -2053,7 +2067,7 @@ class MainActivity : Activity() {
                 if(canRetry)entries.add(tr("Сгенерировать заново","Regenerate") to {
                     if(run==null&&active?.messages?.lastOrNull()?.id==msg.id)retryLast()
                 })
-                if(generated.isEmpty()&&active?.temporary!=true)entries.add(tr("Исходник и рабочее пространство","Source and workspace") to {openAnswerWorkspace(msg.text,widgetExpected,sourceOnly)})
+                if(generated.isEmpty()&&image==null&&active?.temporary!=true)entries.add(tr("Исходник и рабочее пространство","Source and workspace") to {openAnswerWorkspace(msg.text,widgetExpected,sourceOnly)})
                 msg.answerPassport?.let{passport->entries.add(tr("Паспорт ответа","Response details") to {showAnswerPassport(passport)})}
                 dialog().setTitle(tr("Действия с ответом","Response actions")).setItems(entries.map{it.first}.toTypedArray()){_,choice->
                     if(page=="chat"&&active?.id==owner&&active?.messages?.any{it.id==msg.id}==true)entries.getOrNull(choice)?.second?.invoke()
@@ -2196,7 +2210,7 @@ class MainActivity : Activity() {
     }
 
     private fun saveChatArtifact(chatId:String,messageId:String,artifact:ChatArtifactDescriptor,format:ArtifactFormat){
-        if(pendingArtifactExport!=null||widgetExportPreparing||pendingWidgetExport!=null||originalExportPreparing||pendingOriginalExport!=null){toast(tr("Выбор места сохранения уже открыт","Save location picker is already open"));return}
+        if(pendingImageExport!=null||pendingArtifactExport!=null||widgetExportPreparing||pendingWidgetExport!=null||originalExportPreparing||pendingOriginalExport!=null){toast(tr("Выбор места сохранения уже открыт","Save location picker is already open"));return}
         val record=currentChatArtifact(chatId,messageId,artifact)?.takeIf{it.format==format.extension}?:return
         pendingArtifactExport=PendingArtifactExport(chatId,messageId,record.cacheId,record.fileSha256)
         try{
@@ -2395,6 +2409,110 @@ class MainActivity : Activity() {
     private val thumbnails=object:android.util.LruCache<String,android.graphics.Bitmap>(5*1024*1024){
         override fun sizeOf(key:String,value:android.graphics.Bitmap)=value.allocationByteCount
     }
+    private fun addGeneratedImage(parent:LinearLayout,owner:String,messageId:String,receipt:GeneratedChatImage){
+        val width=(resources.displayMetrics.widthPixels-dp(72)).coerceIn(dp(128),dp(480))
+        val height=(width.toFloat()*receipt.height/receipt.width).toInt().coerceIn(dp(96),dp(360))
+        val panel=vbox().apply{background=card(colors.surface,18);clipToOutline=true}
+        val image=android.widget.ImageView(this).apply{
+            scaleType=android.widget.ImageView.ScaleType.FIT_CENTER
+            isFocusable=true
+            contentDescription=tr("Открыть созданное изображение","Open generated image")
+            setOnClickListener{previewGeneratedImage(owner,messageId,receipt)}
+        }
+        panel.addView(image,lp(-1,height))
+        val footer=row().apply{setPaddingRelative(dp(12),0,dp(3),0)}
+        val size=label("PNG · ${receipt.width} × ${receipt.height}",12f,colors.muted,medium()).apply{gravity=Gravity.CENTER_VERTICAL}
+        footer.addView(size,lp(0,dp(48),1f))
+        footer.addView(icon("download",tr("Сохранить изображение","Save image"),tint=colors.muted){
+            beginGeneratedImageExport(owner,messageId,receipt)
+        },lp(dp(48),dp(48)))
+        panel.addView(footer,ww())
+        parent.addView(panel,ww())
+        loadGeneratedBitmap(receipt,maxOf(width,height),image){
+            size.text=tr("Изображение недоступно","Image unavailable")
+        }
+    }
+
+    private fun loadGeneratedBitmap(receipt:GeneratedChatImage,target:Int,view:android.widget.ImageView,onFailure:()->Unit){
+        // Verify current bytes, then sample the decode. The export path uses
+        // the full verified original and never the cached bitmap.
+        val cacheKey=receipt.id+":"+receipt.sha256+":"+target
+        val cached=thumbnails.get(cacheKey)
+        if(cached!=null){view.setImageBitmap(cached);return}
+        disk.execute{
+            val bitmap=runCatching{
+                val bytes=GeneratedImageStore(applicationContext).load(receipt)
+                val longer=maxOf(receipt.width,receipt.height)
+                val options=android.graphics.BitmapFactory.Options()
+                var sample=1
+                while(longer/sample>2*target)sample*=2
+                options.inSampleSize=sample
+                android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)
+            }.getOrNull()
+            main{
+                if(bitmap!=null){
+                    thumbnails.put(cacheKey,bitmap)
+                    if(!isFinishing&&!isDestroyed)view.setImageBitmap(bitmap)
+                }else if(!isFinishing&&!isDestroyed)onFailure()
+            }
+        }
+    }
+
+    private fun currentGeneratedImage(owner:String,messageId:String,receipt:GeneratedChatImage):Boolean =
+        active?.takeIf{it.id==owner}?.let(::displayedChat)?.messages?.any{
+            it.id==messageId&&it.role=="assistant"&&validatedGeneratedImage(it.generatedImage)==receipt
+        }==true
+
+    private fun previewGeneratedImage(owner:String,messageId:String,receipt:GeneratedChatImage){
+        if(!currentGeneratedImage(owner,messageId,receipt))return
+        val body=vbox()
+        val image=android.widget.ImageView(this).apply{
+            scaleType=android.widget.ImageView.ScaleType.FIT_CENTER
+            contentDescription=tr("Созданное изображение","Generated image")
+        }
+        body.addView(image,lp(-1,(resources.displayMetrics.heightPixels*.58f).toInt()))
+        val status=label("${receipt.width} × ${receipt.height} · PNG",12f,colors.muted).apply{gravity=Gravity.CENTER}
+        body.addView(status,ww())
+        dialog().setTitle(tr("Изображение","Image")).setView(body)
+            .setNegativeButton(tr("Закрыть","Close"),null)
+            .setPositiveButton(tr("Сохранить","Save")){_,_->beginGeneratedImageExport(owner,messageId,receipt)}.show()
+        loadGeneratedBitmap(receipt,resources.displayMetrics.widthPixels.coerceAtLeast(300),image){
+            status.text=tr("Изображение недоступно","Image unavailable")
+        }
+    }
+
+    private fun beginGeneratedImageExport(owner:String,messageId:String,receipt:GeneratedChatImage){
+        if(pendingImageExport!=null||pendingUnifiedArtifact!=null||pendingArtifactExport!=null||
+            pendingWidgetExport!=null||pendingOriginalExport!=null||widgetExportPreparing||originalExportPreparing)return
+        if(!currentGeneratedImage(owner,messageId,receipt))return
+        pendingImageExport=ImageExport(owner,messageId,receipt.id,receipt.sha256)
+        try{
+            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{
+                addCategory(Intent.CATEGORY_OPENABLE);type="image/png";putExtra(Intent.EXTRA_TITLE,"Spark-image.png")
+            },IMAGE_EXPORT_REQUEST)
+        }catch(_:Exception){
+            pendingImageExport=null
+            toast(tr("Не удалось открыть сохранение изображения","Could not open image export"))
+        }
+    }
+
+    private fun exportGeneratedImage(target:ImageExport,uri:android.net.Uri){
+        if(uri.scheme!="content")return
+        val app=applicationContext
+        disk.execute{
+            val success=runCatching{
+                val msg=checkNotNull(ChatStore(app).getChat(target.owner)?.messages?.singleOrNull{
+                    it.id==target.messageId&&it.role=="assistant"
+                })
+                val receipt=checkNotNull(validatedGeneratedImage(msg.generatedImage)?.takeIf{it.id==target.imageId&&it.sha256==target.hash})
+                val bytes=GeneratedImageStore(app).load(receipt)
+                ExportStaging.writeVerifiedBytes(bytes,openDestination={app.contentResolver.openOutputStream(uri,"wt")},
+                    readDestination={app.contentResolver.openInputStream(uri)})
+            }.isSuccess
+            main{toast(if(success)tr("Изображение сохранено","Image saved")else tr("Не удалось сохранить изображение","Could not save image"))}
+        }
+    }
+
     private fun imageThumbnail(attachment:ChatAttachment):FrameLayout{
         val size=dp(176).coerceAtMost((resources.displayMetrics.widthPixels*0.68).toInt())
         val aspect=if(attachment.height>0)attachment.width.toFloat()/attachment.height else 1f
@@ -2839,7 +2957,11 @@ class MainActivity : Activity() {
                 val keptIds=kept.map{it.id}.toSet()
                 val changed=latest.copy(messages=kept,draft=message.text,draftAttachments=message.attachments,
                     pinnedMessageIds=latest.pinnedMessageIds.filter{it in keptIds})
-                mutateProjectData(setOf(c.id),{store.saveChat(changed);changed}){
+                mutateProjectData(setOf(c.id),{
+                    store.saveChat(changed)
+                    store.pruneGeneratedImages(latest.generatedImageIds()-changed.generatedImageIds())
+                    changed
+                }){
                     error="";stopNote="";openChat();input?.requestFocus()
                 }
             }.show()
@@ -4343,6 +4465,11 @@ class MainActivity : Activity() {
         setting(connect,"globe",tr("Провайдер ИИ","AI provider"),ModelProvider.display(settings.baseUrl)){chooseModelProvider()}
         setting(connect,"key",tr("API и ключ","API and key"),
             if(key.isBlank())tr("Нет подключения","Not connected") else host.ifBlank{tr("Подключено","Connected")}){openConnection()}
+        setting(connect,"image",tr("Генерация изображений","Image generation"),when{
+            imageSettingsUnreadable->tr("Настройки недоступны","Settings unavailable")
+            imageSettings.enabled&&imageSettings.hasKey->imageSettings.model.label+" · Tooken Club"
+            else->tr("Выключена","Off")
+        }){openImageSettings()}
         setting(connect,"globe",tr("Сервис интернет-поиска","Web search provider"),settings.webSearchProvider.label+tr(" · без ключа"," · no key required")){
             chooseSearchProvider()
         }
@@ -4743,6 +4870,94 @@ class MainActivity : Activity() {
                     toast(tr("Провайдер: ","Provider: ")+provider.label)
                 }
             }catch(_:Exception){recoverConnectionAfterSaveFailure()}
+        }
+    }
+
+    private fun openImageSettings(){
+        if(imageSettingsSaving)return
+        if(imageSettingsUnreadable){
+            toast(tr("Не удалось прочитать настройки изображений. Чат не затронут.","Couldn't read image settings. Chat is unaffected."))
+            return
+        }
+        val original=imageSettings
+        var model=original.model
+        val form=vbox().apply{setPaddingRelative(dp(20),dp(8),dp(20),dp(10))}
+        form.addView(label(tr("Tooken получает только описание новой картинки. Чат, его ключ и вложения не передаются. Генерация может расходовать баланс Tooken.",
+            "Tooken receives only the new image brief, not chat history, chat keys or attachments. Generation may use your Tooken balance."),
+            14f,colors.muted),ww())
+        space(form,10)
+        val enabled=android.widget.Switch(this).apply{
+            text=tr("Разрешить генерацию","Enable generation");typeface=sans;isChecked=original.enabled
+            minHeight=dp(48);setTextColor(colors.ink)
+        }
+        SettingsChrome.switchTints(enabled,colors.bg,colors.ink,colors.accent)
+        form.addView(enabled,ww())
+        val modelRow=label(model.label,15f,colors.ink,medium()).apply{
+            minHeight=dp(48);gravity=Gravity.CENTER_VERTICAL;background=tap()
+            contentDescription=tr("Модель изображений: ","Image model: ")+model.label
+            setOnClickListener {
+                val choices=SparkImageModel.entries
+                dialog().setTitle(tr("Модель изображений","Image model"))
+                    .setSingleChoiceItems(choices.map{it.label}.toTypedArray(),choices.indexOf(model)){d,i->
+                        model=choices[i];text=model.label
+                        contentDescription=tr("Модель изображений: ","Image model: ")+model.label
+                        d.dismiss()
+                    }.setNegativeButton(tr("Отмена","Cancel"),null).show()
+            }
+        }
+        form.addView(modelRow,ww())
+        val keyInput=edit("",if(original.hasKey)tr("Ключ сохранён","Key stored") else tr("Отдельный ключ Tooken","Separate Tooken key"),
+            type=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD).apply{
+            isSaveEnabled=false;importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO
+            imeOptions=imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        }
+        form.addView(keyInput,ww());space(form,7)
+        val status=label(tr("Подключение не проверяется платным запросом при сохранении.",
+            "Saving does not send a paid test request."),12f,colors.muted)
+        form.addView(status,ww())
+        var shown:Dialog?=null
+        space(form,10)
+        form.addView(button(tr("Сохранить","Save"),true){
+            val replacement=keyInput.text.toString().trim().ifBlank{null}
+            if(replacement!=null&&!TookenImageClient.validKey(replacement)){
+                status.text=tr("Введи ключ Tooken без пробелов.","Enter a Tooken key without spaces.")
+                return@button
+            }
+            if(enabled.isChecked&&!original.hasKey&&replacement==null){
+                status.text=tr("Для генерации нужен отдельный ключ Tooken.","Image generation needs a separate Tooken key.")
+                return@button
+            }
+            val on=enabled.isChecked
+            keyInput.text.clear();shown?.dismiss();saveImageSettings(on,model,replacement)
+        },ww())
+        if(original.hasKey)form.addView(buttonLink(tr("Удалить ключ","Remove key")){
+            dialog().setTitle(tr("Удалить ключ генератора?","Remove the image key?"))
+                .setMessage(tr("Изображения в чатах и настройки провайдера чата останутся.",
+                    "Images in history and the chat provider settings are kept."))
+                .setNegativeButton(tr("Отмена","Cancel"),null)
+                .setPositiveButton(tr("Удалить","Remove")){_,_->
+                    keyInput.text.clear();shown?.dismiss();saveImageSettings(false,model,"")
+                }.show()
+        },ww())
+        val scroll=ScrollView(this).apply{addView(form,ViewGroup.LayoutParams(-1,-2))}
+        shown=dialog().setTitle(tr("Генерация изображений","Image generation")).setView(scroll)
+            .setNegativeButton(tr("Отмена","Cancel"),null).show()
+    }
+
+    private fun saveImageSettings(enabled:Boolean,model:SparkImageModel,replacement:String?){
+        if(imageSettingsSaving)return
+        imageSettingsSaving=true
+        disk.execute{
+            val result=runCatching{store.saveImageSettings(enabled,model,replacement);store.imageSettings()}
+            val actual=result.getOrNull()?:runCatching{store.imageSettings()}.getOrNull()
+            main{
+                imageSettingsSaving=false
+                imageSettings=actual?:SparkImageSettings()
+                imageSettingsUnreadable=actual==null
+                if(page=="settings"&&!isFinishing&&!isDestroyed)openSettings()
+                toast(if(result.isSuccess)tr("Генератор настроен","Image settings saved")
+                    else tr("Не удалось сохранить настройки изображений","Could not save image settings"))
+            }
         }
     }
 
@@ -5443,6 +5658,11 @@ class MainActivity : Activity() {
             if(page=="chat")renderChatModeBadge(forceSkillReload=true)
             return
         }
+        if(requestCode==IMAGE_EXPORT_REQUEST){
+            val target=pendingImageExport;pendingImageExport=null
+            if(resultCode==RESULT_OK&&target!=null)data?.data?.let{exportGeneratedImage(target,it)}
+            return
+        }
         if(requestCode==UNIFIED_ARTIFACT_REQUEST){
             val target=pendingUnifiedArtifact;pendingUnifiedArtifact=null
             if(resultCode==RESULT_OK&&target!=null)data?.data?.let{exportUnifiedArtifact(target,it)}
@@ -5843,7 +6063,8 @@ class MainActivity : Activity() {
             projectScope=c.projectId,projectInstructions=if(c.temporary)""else currentProject()?.instructions.orEmpty(),
             memoryEndpoint=if(noMemory)settings.baseUrl else memoryEndpoint,modeInstruction=if(noMemory)null else frozenMode,
             modelDirectedTools=connectedModel()&&!c.temporary,supportsNativeTools=modelInfo(opt.model)?.supportsTools==true,
-            profile=if(noMemory)ProfileMemorySnapshot()else profileMemory))
+            profile=if(noMemory)ProfileMemorySnapshot()else profileMemory,
+            imageSettings=imageSettings.takeIf{!imageSettingsSaving&&it.enabled&&it.hasKey&&!c.temporary}))
         if(!started){
             syncGeneration()
             if(run==null){
@@ -6120,6 +6341,7 @@ class MainActivity : Activity() {
         private const val WIDGET_EXPORT_REQUEST=82
         private const val ORIGINAL_EXPORT_REQUEST=83
         private const val UNIFIED_ARTIFACT_REQUEST=86
+        private const val IMAGE_EXPORT_REQUEST=87
         private const val ALARM_SETTINGS_REQUEST=77
         private const val ALARM_NOTIFICATION_REQUEST=906
         private const val DIAGNOSTIC_EXPORT_REQUEST=85

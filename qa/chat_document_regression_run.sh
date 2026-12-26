@@ -6,7 +6,7 @@ T="$(realpath "${LUMEN_TOOLCHAIN:-../spark-toolchain}")"; C="$T/compiler"
 APP="$(realpath "${1:?Usage: qa/chat_document_regression_run.sh app.jar}")"
 OUT="$(mktemp -d)"; trap 'rm -rf "$OUT"' EXIT
 CP="$APP:$C/stdlib.jar:$T/api-test-json.jar:$T/sdk/android-35/android.jar:$T/pdf/extracted/classes.jar:$(printf '%s:' "$PWD"/vendor/*.jar)"
-names=(ToolSkillRepairChecks ModelToolProtocol130Checks ModelCalculatorGenerationChecks ChatArtifactChecks ArtifactGenerationChecks BatchResearchChecks ApiDiagnostics210Checks McpSearchChecks PublicPageReaderChecks refactor_network_checks arch_network_checks)
+names=(ImageGeneration360Checks ToolSkillRepairChecks ModelToolProtocol130Checks ModelCalculatorGenerationChecks ChatArtifactChecks ArtifactGenerationChecks BatchResearchChecks ApiDiagnostics210Checks McpSearchChecks PublicPageReaderChecks refactor_network_checks arch_network_checks)
 if [[ $# -gt 1 ]];then shift;names=("$@");fi
 tests=();for name in "${names[@]}";do tests+=("qa/jvm/$name.kt");done
 java -Xmx1g -cp "$C/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \

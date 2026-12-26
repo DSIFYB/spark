@@ -16,6 +16,7 @@ internal object SparkToolSkills {
     const val PAGE = "Use only the exact page_id from this turn's search; no URL, guessed ID or JavaScript. Read when excerpts lack evidence."
     const val WORKSPACE = "No arguments. Build/edit/run only the requested project/files in this chat; for chat-only code explain without this tool. Verify actual output."
     const val ACTION = "Use only the exact currently authorized action, no extra parameters. Claim success only from the actual receipt."
+    const val IMAGE = "When user explicitly requests a new raster image, call once, without arguments or prose. Spark sends only the current visual brief to its image provider and shows a verified result. Do not invent a URL or success; do not use for SVG, charts, interactive content or editing."
     const val REPAIR = "Previous calculator arguments were rejected; no calculation ran. Send exactly one calculator call with expressions as an array of quoted complete arithmetic strings, e.g. [\"(80*25)/100\"]. Rebuild from the current user request; preserve arithmetic, not the rejected frame. No other tool or prose."
 }
 
@@ -35,6 +36,7 @@ internal object ModelToolProtocol {
         data class Search(val queries:List<String>):Tool
         data class ReadPage(val source:String):Tool
         data object WorkspaceTask:Tool
+        data object GenerateImage:Tool
         data class DocumentInspect(val source:String):Tool
         data class DocumentRead(val source:String,val start:Int,val end:Int):Tool
         data class DocumentSearch(val source:String,val query:String,val start:Int):Tool
@@ -61,7 +63,7 @@ internal object ModelToolProtocol {
     private const val REJECTED_TOOL_CALLS_WRAPPER=REJECTED_TOOL_CALLS_PREFIX+MARKER
     private const val REJECTED_TOOL_CALLS_CLOSE="\n</tool calls>"
     private val framePrefixes=frames+REJECTED_WRAPPER+REJECTED_TOOL_CALLS_WRAPPER
-    fun instruction(weather:Boolean,search:Boolean,calculator:Boolean,route:Boolean,localAction:String?=null,native:Boolean=false,pageRead:Boolean=false,explicitPage:Boolean=false,document:Boolean=false,workspace:Boolean=false,documentReadExample:Tool.DocumentRead?=null):String {
+    fun instruction(weather:Boolean,search:Boolean,calculator:Boolean,route:Boolean,localAction:String?=null,native:Boolean=false,pageRead:Boolean=false,explicitPage:Boolean=false,document:Boolean=false,workspace:Boolean=false,documentReadExample:Tool.DocumentRead?=null,image:Boolean=false):String {
         val names=buildList{
             if(weather)add("weather: "+SparkToolSkills.WEATHER)
             if(route)add("route: "+SparkToolSkills.ROUTE)
@@ -74,6 +76,7 @@ internal object ModelToolProtocol {
                 add("document_search: "+(if(native)"literal keyword" else "source, query (literal keyword), start (1-based integer)")+
                     "; matches don't mean full coverage. For either tool, continue from next_start as needed")
             }
+            if(image)add("generate_image: "+SparkToolSkills.IMAGE)
             if(workspace)add("workspace_task: "+SparkToolSkills.WORKSPACE)
             if(calculator)add("calculator: "+SparkToolSkills.CALCULATOR)
             if(localAction!=null)add("agent_action: "+(if(native)"" else "action=$localAction exactly. ")+SparkToolSkills.ACTION+if(localAction=="profile_fact")" Choose to remember the eligible durable preference only when appropriate." else "")
@@ -88,6 +91,7 @@ internal object ModelToolProtocol {
                     document->fallbackText(documentReadExample?.takeIf{
                         DocumentToolProtocol.validAlias(it.source)&&it.start==1&&it.end in 1..64
                     }?:Tool.DocumentRead("d1",1,1))
+                    image->fallbackText(Tool.GenerateImage)
                     workspace->fallbackText(Tool.WorkspaceTask)
                     pageRead&&explicitPage->fallbackText(Tool.ReadPage("user"))
                     calculator->fallbackText(Tool.Calculator(listOf("2+2")))
@@ -171,6 +175,7 @@ internal object ModelToolProtocol {
                 Tool.DocumentSearch(source()?:return null,query,unit("start")?:return null)
             }else null
             "workspace_task"->if(pairs.isEmpty())Tool.WorkspaceTask else null
+            "generate_image"->if(pairs.isEmpty())Tool.GenerateImage else null
             "agent_action"->if(pairs.keys==setOf("action"))Tool.Local(str("action",40)?:return null)else null
             "calculator"->if(pairs.keys==setOf("expressions")){
                 val expressions=strings("expressions")?:return null
@@ -220,6 +225,7 @@ internal object ModelToolProtocol {
             is Tool.DocumentInspect->JSONObject().put("tool","document_inspect").put("source",tool.source)
             is Tool.DocumentRead->JSONObject().put("tool","document_read").put("source",tool.source).put("start",tool.start).put("end",tool.end)
             is Tool.DocumentSearch->JSONObject().put("tool","document_search").put("source",tool.source).put("query",tool.query).put("start",tool.start)
+            Tool.GenerateImage->JSONObject().put("tool","generate_image")
             Tool.WorkspaceTask->JSONObject().put("tool","workspace_task")
             is Tool.Local->JSONObject().put("tool","agent_action").put("action",tool.action)
             is Tool.Calculator->{
@@ -378,7 +384,7 @@ internal object ModelToolProtocol {
             }
         }
     }
-    fun definitions(weather:Boolean,search:Boolean,calculator:Boolean,route:Boolean,authorised:String?=null,pageRead:Boolean=false,document:Boolean=false,workspace:Boolean=false):JSONArray{
+    fun definitions(weather:Boolean,search:Boolean,calculator:Boolean,route:Boolean,authorised:String?=null,pageRead:Boolean=false,document:Boolean=false,workspace:Boolean=false,image:Boolean=false):JSONArray{
         val list=JSONArray()
         fun prop(type:String)=JSONObject().put("type",type)
         fun arr(max:Int)=prop("array").put("items",prop("string")).put("minItems",1).put("maxItems",max)
@@ -397,6 +403,7 @@ internal object ModelToolProtocol {
             add("document_search","Search retained local document for literal text. Start is 1-based; continue from next_start. Not web search.",JSONObject().put("source",prop("string")).put("query",prop("string")).put("start",unitProp()),"source","query","start")
         }
         if(workspace)add("workspace_task","Build, edit or run the explicitly requested project or source files in this chat. No parameters or added instructions. Returns a real task on the current user turn.",JSONObject())
+        if(image)add("generate_image","Generate one image from the explicit current user visual brief. No arguments.",JSONObject())
         if(calculator)add("calculator","Exact local arithmetic; one batch of quoted independent expressions. Follow the calculator skill syntax.",JSONObject().put("expressions",arr(ModelCalculatorTool.MAX_CALLS)),"expressions")
         if(authorised!=null)add("agent_action",if(authorised=="profile_fact")"Remember the latest explicitly eligible durable preference in enabled profile memory. The app validates it; no parameters." else "Select this exact user-authorized local action; do not provide parameters.",JSONObject().put("action",prop("string").put("enum",JSONArray(listOf(authorised)))),"action")
         return list

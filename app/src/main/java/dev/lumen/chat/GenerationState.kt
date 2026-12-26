@@ -27,7 +27,8 @@ internal class GenerationRequest(
     val modeInstruction:FrozenChatMode?=null,
     val modelDirectedTools:Boolean=false,
     val supportsNativeTools:Boolean=false,
-    val profile:ProfileMemorySnapshot=ProfileMemorySnapshot()
+    val profile:ProfileMemorySnapshot=ProfileMemorySnapshot(),
+    val imageSettings:SparkImageSettings?=null
 ) {
     override fun toString() = "GenerationRequest(<redacted>)"
 }
@@ -84,6 +85,7 @@ internal fun visibleGenerationProgress(raw:List<GenerationProgress>):List<Genera
             "Вычисляю выражение на устройстве","Выполняю локальный расчёт","Вычисляю выражение" -> "Вычисляю выражение"
             "Вычисление завершено","Расчёт готов" -> "Расчёт готов"
             "Округляю точную дробь до целого","Отбрасываю дробную часть","Выполняю следующий шаг расчёта","Калькулятор вернул ошибку" -> label
+            "Создаю изображение","Изображение готово",
             "Готовлю содержимое файла","Исправляю формат документа","Создаю файл","Файл готов","Готовлю содержимое файлов","Создаю файлы","Готовлю выражение для расчёта" -> label
             "Сохраняю заметку","Заметка сохранена","Читаю сохранённые заметки","Проверяю расписание","Назначаю ежедневный прогноз","Прогноз назначен","Отменяю ежедневный прогноз","Прогноз отменён","Назначаю таймер","Таймер запущен","Проверяю таймеры" -> label
             else -> if(count.matches(label))label else null
@@ -322,7 +324,9 @@ internal class GenerationBackend(
     val documentAccess:DocumentToolProtocol.Backend?=null,
     val readUnifiedWorkContext:(GenerationRequest)->String={""},
     val prepareWorkspaceTask:((GenerationRequest,ChatThread,ApiCall)->WorkTask)?=null,
-    val startWorkspaceTask:(WorkTask)->Boolean={false}
+    val startWorkspaceTask:(WorkTask)->Boolean={false},
+    val generateImage:((SparkImageSettings,String,ApiCall)->GeneratedChatImage)?=null,
+    val discardImage:(GeneratedChatImage)->Unit={}
 )
 
 internal object GenerationRunner {
@@ -409,6 +413,12 @@ internal object GenerationRunner {
         var singleCalculatorOnly=false
         var routeCard:RouteChatCard?=null
         var chatArtifact:ChatArtifactDescriptor?=null
+        var generatedImage:GeneratedChatImage?=null
+        var imageCommitted=false
+        fun discardGeneratedImage(){
+            generatedImage?.let{runCatching{backend.discardImage(it)}}
+            generatedImage=null
+        }
         var batchOutput=false
         var chatArtifactBatch:List<ChatArtifactDescriptor> = emptyList()
         val stagedArtifacts=ArrayList<ChatArtifactDescriptor>(CHAT_ARTIFACT_MAX_FILES)
@@ -656,6 +666,12 @@ internal object GenerationRunner {
                 return
             }
             val latestText=current?.text.orEmpty()
+            val imageSettings=req.imageSettings?.takeIf{it.enabled&&it.hasKey}
+            val imageBrief=if(!req.thread.temporary&&current?.attachments?.isEmpty()==true)
+                SparkImageIntent.brief(latestText) else null
+            if(imageBrief!=null&&!req.consumeDraft&&
+                (imageSettings!=null||req.thread.messages.any{it.generatedImage!=null&&it.createdAt>=current!!.createdAt}))
+                throw PrepFailure("Для новой генерации изображения отправь отдельное сообщение. Платный запрос не повторён.")
             val preferWorkspace=backend.prepareWorkspaceTask!=null&&UnifiedWorkspaceDispatch.authorized(req)&&
                 UnifiedWorkspaceDispatch.prefersWorkspaceOverArtifact(latestText)
             val artifactIntent=ChatArtifactIntent.resolve(req.messages)?.let{intent ->
@@ -724,8 +740,13 @@ internal object GenerationRunner {
             val explicitCalculator=!documentTurn.hasSelected&&!batchOutput&&!req.thread.temporary&&CalculatorModelPlan.shouldPlan(latestText)
             val nativeAvailable=backend.calculatorAvailable()
             val toolAllowed=ModelCalculatorTool.allowed(latestText)
+            val imageEnabled=imageBrief!=null&&imageSettings!=null&&backend.generateImage!=null&&req.modelDirectedTools&&
+                req.consumeDraft&&toolAllowed&&!documentTurn.localOnly&&!documentTurn.hasSelected&&artifactIntent==null&&
+                pageIntent==null&&selectedResearchMode==ResearchMode.OFF
             val key=req.config.apiKey.trim()
-            var calculatorEnabled=!batchOutput&&!req.thread.temporary&&nativeAvailable&&toolAllowed&&(key.isBlank()||!latestText.contains(key))
+            if(imageEnabled&&key.isNotBlank()&&latestText.contains(key))
+                throw PrepFailure("Описание для генерации содержит ключ. Запрос не отправлен.")
+            var calculatorEnabled=!imageEnabled&&!batchOutput&&!req.thread.temporary&&nativeAvailable&&toolAllowed&&(key.isBlank()||!latestText.contains(key))
             if(explicitCalculator&&toolAllowed&&!nativeAvailable)
                 throw PrepFailure("Локальный калькулятор недоступен. Запрос модели не отправлен.")
             if(explicitCalculator&&key.isNotBlank()&&latestText.contains(key))
@@ -766,17 +787,17 @@ internal object GenerationRunner {
             val contextBudget=req.settings.contextTokens.coerceIn(ContextBuilder.MIN_BUDGET,ContextBuilder.MAX_BUDGET)
             val docToolBan=Regex("""(?iu)(?:не\s+(?:читай|открывай)\s+(?:файл|документ)|не\s+используй\s+инструмент\p{L}*|без\s+инструмент\p{L}*|do\s+not\s+(?:read\s+the\s+file|use\s+tools)|without\s+tools)""").containsMatchIn(latestText)
             var documentEnabled=documentTurn.canRead&&!docToolBan&&req.modelDirectedTools&&selectedResearchMode==ResearchMode.OFF&&!req.thread.temporary
-            val publicAllowed=documentTurn.allowPublic(latestText)&&!req.thread.temporary&&!inheritedArtifactPrivate&&current?.attachments?.isEmpty()==true&&(!CalculatorIntent.toolsForbidden(latestText))
+            val publicAllowed=!imageEnabled&&documentTurn.allowPublic(latestText)&&!req.thread.temporary&&!inheritedArtifactPrivate&&current?.attachments?.isEmpty()==true&&(!CalculatorIntent.toolsForbidden(latestText))
             var genericEnabled=documentEnabled||!batchOutput&&req.modelDirectedTools&&selectedResearchMode==ResearchMode.OFF&&toolAllowed&&!req.thread.temporary
             if(documentTurn.hasSelected&&!documentEnabled&&
                 (DocumentTurnScope.asksUnits(latestText)||documentTurn.legacyMissing()&&DocumentTurnScope.asksWhole(latestText)))
                 throw PrepFailure("Для точного чтения нужен поддерживаемый сохранённый исходник. Прикрепи файл заново или включи локальное чтение; извлечённый фрагмент не подтверждает полный документ.")
-            val profileCandidate=if(!documentTurn.localOnly&&req.modelDirectedTools&&req.consumeDraft&&req.profile.enabled&&ProfileFactPolicy.eligible(req.thread)&&
+            val profileCandidate=if(!imageEnabled&&!documentTurn.localOnly&&req.modelDirectedTools&&req.consumeDraft&&req.profile.enabled&&ProfileFactPolicy.eligible(req.thread)&&
                 current?.attachments?.isEmpty()==true)ProfileFactPolicy.candidate(latestText)else null
-            val workspaceEnabled=backend.prepareWorkspaceTask!=null&&selectedResearchMode==ResearchMode.OFF&&
+            val workspaceEnabled=!imageEnabled&&backend.prepareWorkspaceTask!=null&&selectedResearchMode==ResearchMode.OFF&&
                 artifactIntent==null&&pageIntent==null&&explicitWeb==null&&toolAllowed&&UnifiedWorkspaceDispatch.authorized(req)
-            if(workspaceEnabled)genericEnabled=true
-            if(!documentEnabled&&!publicAllowed&&!calculatorEnabled&&profileCandidate==null&&!workspaceEnabled)genericEnabled=false
+            if(workspaceEnabled||imageEnabled)genericEnabled=true
+            if(!documentEnabled&&!publicAllowed&&!calculatorEnabled&&profileCandidate==null&&!workspaceEnabled&&!imageEnabled)genericEnabled=false
             // Ordinary chat may refine an explicitly requested public search using
             // only a source ID issued by that search. Direct user URLs remain
             // on the existing Agent path; historical/private scopes do not expand.
@@ -802,7 +823,7 @@ internal object GenerationRunner {
                     .maxOf{ContextBuilder.estimate(ChatMessage("system",it))}+16
             }else 0
             val genericInstruction=ModelToolProtocol.instruction(publicAllowed,publicAllowed,calculatorEnabled,publicAllowed,
-                profileCandidate?.let{"profile_fact"},req.supportsNativeTools&&(artifactIntent==null||documentEnabled),pageEnabled,pageIntent?.url!=null,documentEnabled,workspaceEnabled)
+                profileCandidate?.let{"profile_fact"},req.supportsNativeTools&&(artifactIntent==null||documentEnabled),pageEnabled,pageIntent?.url!=null,documentEnabled,workspaceEnabled,image=imageEnabled)
             val actualWeatherChoice=if(genericEnabled&&req.messages.getOrNull(req.messages.lastIndex-1)?.awaitingWeatherCity==true)
                 (DirectToolIntent.parse(req.messages) as? DirectToolIntent.Weather)?.intent else null
             val weatherHint=actualWeatherChoice?.cityQuery?.let{
@@ -816,7 +837,7 @@ internal object GenerationRunner {
             val documentReserve=if(documentEnabled)(contextBudget/2).coerceIn(512,32_768)else 0
             fun modelSettings()=if(calculatorEnabled||genericEnabled)scopedSettings.copy(
                 contextTokens=(contextBudget-calculatorCost-documentReserve).coerceIn(ContextBuilder.MIN_BUDGET,ContextBuilder.MAX_BUDGET)) else scopedSettings
-            if(!ContextBuilder.selectedInstructionFits(selectedInstruction,modelSettings().contextTokens)&&(calculatorEnabled||genericEnabled)&&!explicitCalculator){
+            if(!ContextBuilder.selectedInstructionFits(selectedInstruction,modelSettings().contextTokens)&&(calculatorEnabled||genericEnabled)&&!explicitCalculator&&!imageEnabled){
                 if(documentEnabled)throw PrepFailure("Для читалки недостаточно контекста с выбранной инструкцией. Увеличь бюджет контекста.")
                 calculatorEnabled=false;genericEnabled=false
             }
@@ -825,11 +846,15 @@ internal object GenerationRunner {
             // On-demand production storage read on the generation worker;
             // pending asynchronous UI rows are not model memory.
             val unifiedWorkContext by lazy{
-                if(req.consumeDraft&&selectedResearchMode==ResearchMode.OFF&&UnifiedConversation.eligible(req.thread)&&
+                if(!imageEnabled&&req.consumeDraft&&selectedResearchMode==ResearchMode.OFF&&UnifiedConversation.eligible(req.thread)&&
                     (req.thread.hasUnifiedWork||req.thread.legacyWorkRootId!=null))
                     backend.readUnifiedWorkContext(req).takeIf(UnifiedConversation::validContext).orEmpty() else ""
             }
             fun ordinaryContext():PreparedContext{
+                // A new paid raster request is self-contained. In particular,
+                // no visual code instructions, prior attachments or Work context.
+                if(imageEnabled)return ContextBuilder.build(listOf(checkNotNull(current)),
+                    modelSettings().copy(systemPrompt=""),"")
                 // Preserve the previous explicit standalone calculator route's privacy:
                 // no unrelated conversation, memory or local system/project notes.
                 // Mixed tasks continue to use their normal chat context.
@@ -844,6 +869,7 @@ internal object GenerationRunner {
             val preparedBase=if(selectedResearchMode==ResearchMode.OFF){
                 val candidate=ordinaryContext()
                 if(candidate.latestTruncated&&(calculatorEnabled||genericEnabled)){
+                    if(imageEnabled)throw PrepFailure("Описание не помещается в контекст модели. Сократи его; генерация не начата.")
                     if(explicitCalculator)throw PrepFailure("В контексте недостаточно места для калькулятора. Увеличь бюджет контекста.")
                     if(documentEnabled)throw PrepFailure("Каталог локальных файлов и запрос не помещаются вместе с резервом чтения. Увеличь бюджет контекста.")
                     calculatorEnabled=false;genericEnabled=false
@@ -935,6 +961,7 @@ internal object GenerationRunner {
             }
             if (preparedBase.latestTruncated) throw PrepFailure("Сообщение и вложения не помещаются. Сократи текст или увеличь бюджет контекста в настройках.")
             if((calculatorEnabled||genericEnabled)&&preparedBase.estimatedTokens.toLong()+calculatorCost>contextBudget){
+                if(imageEnabled)throw PrepFailure("Описание не помещается в контекст модели. Сократи его; генерация не начата.")
                 if(explicitCalculator)throw PrepFailure("В контексте недостаточно места для калькулятора. Увеличь бюджет контекста.")
                 if(documentEnabled)throw PrepFailure("Недостаточно места для чтения локального файла. Увеличь бюджет контекста.")
                 calculatorEnabled=false;genericEnabled=false
@@ -943,11 +970,11 @@ internal object GenerationRunner {
             // Search planning never receives this hint or unrelated user/project notes.
             if(pageIntent!=null&&!genericEnabled)throw PrepFailure("Читалка недоступна с текущими настройками или бюджетом контекста.")
             val preparedBudget=contextBudget-(if(calculatorEnabled||genericEnabled)calculatorCost else 0)-documentReserve
-            val hinted=SparkHarnessInstructions.chat(preparedBase,preparedBudget,
+            val hinted=if(imageEnabled)preparedBase else SparkHarnessInstructions.chat(preparedBase,preparedBudget,
                 tools=calculatorEnabled||genericEnabled,agent=isPermanentAgent(req.thread),artifact=artifactIntent!=null)
-            val supplemented=if(explicitCalculator&&artifactIntent==null&&current?.attachments?.isEmpty()==true)hinted
+            val supplemented=if(imageEnabled||explicitCalculator&&artifactIntent==null&&current?.attachments?.isEmpty()==true)hinted
                 else WorkContextSupplement.add(hinted,preparedBudget,unifiedWorkContext)
-            val prepared=SparkHarnessInstructions.visualChat(supplemented,preparedBudget,artifact=artifactIntent!=null,
+            val prepared=if(imageEnabled)supplemented else SparkHarnessInstructions.visualChat(supplemented,preparedBudget,artifact=artifactIntent!=null,
                 widget=ChatCapabilities.shouldPresentWidget(req.messages),sourceOnly=ChatCapabilities.sourceOnly(req.messages))
             val initialEstimate=prepared.estimatedTokens+(if(calculatorEnabled||genericEnabled)calculatorCost else 0)
             estimatedContextTokens=initialEstimate
@@ -996,7 +1023,7 @@ internal object GenerationRunner {
             var calculatorRepairUsed=false
             var finalArtifactReply:ChatArtifactReply?=null
             val modernNative=genericEnabled&&req.supportsNativeTools&&(artifactIntent==null||documentEnabled)
-            val definitions=if(modernNative)ModelToolProtocol.definitions(publicAllowed,publicAllowed,calculatorEnabled,publicAllowed,profileCandidate?.let{"profile_fact"},pageEnabled,documentEnabled,workspaceEnabled)else org.json.JSONArray()
+            val definitions=if(modernNative)ModelToolProtocol.definitions(publicAllowed,publicAllowed,calculatorEnabled,publicAllowed,profileCandidate?.let{"profile_fact"},pageEnabled,documentEnabled,workspaceEnabled,image=imageEnabled)else org.json.JSONArray()
             val maxToolRounds=if(documentEnabled)DocumentToolProtocol.MAX_ROUNDS else ModelToolProtocol.MAX_ROUNDS
             val maxModelRounds=maxToolRounds+1
             var confirmedDocument=false
@@ -1058,10 +1085,11 @@ internal object GenerationRunner {
             fun pageRemaining()=pageEnabled&&"read_page" !in usedOperations&&
                 (!searchRefinement||"search" in usedOperations&&usedSources.any{PublicPageReader.canonical(it.url,key)!=null})
             fun workspaceRemaining()=workspaceEnabled&&toolRounds==0
+            fun imageRemaining()=imageEnabled&&toolRounds==0
             fun calculatorRemaining()=calculatorEnabled&&calculatorRounds<ModelCalculatorTool.MAX_ROUNDS&&
                 expressionCount<ModelCalculatorTool.MAX_CALLS&&expressionBytes<ModelCalculatorTool.MAX_INPUT_BYTES_PER_TURN
             fun roundCanCall()=toolRounds<maxToolRounds&&synthesisRequests<maxToolRounds&&
-                (calculatorRemaining()||genericEnabled&&(documentEnabled||profileCandidate!=null||workspaceRemaining()||
+                (calculatorRemaining()||genericEnabled&&(documentEnabled||profileCandidate!=null||workspaceRemaining()||imageRemaining()||
                     publicRemaining("weather")||publicRemaining("route")||publicRemaining("search")||pageRemaining()))
             fun followUpInstruction(canCalculate:Boolean):String{
                 val weather=publicRemaining("weather")
@@ -1077,15 +1105,16 @@ internal object GenerationRunner {
                     if(publicAllowed&&!route)add("route")
                     if(pageEnabled&&!page)add("read_page")
                     if(workspaceEnabled&&!workspace)add("workspace_task")
+                    if(imageEnabled&&!imageRemaining())add("generate_image")
                     if(calculatorEnabled&&!canCalculate)add("calculator")
                 }else emptyList()
                 val standard=ModelToolProtocol.instruction(weather,search,canCalculate,route,
-                    profileCandidate?.let{"profile_fact"},modernNative,page,pageIntent?.url!=null,documentEnabled,workspace)
+                    profileCandidate?.let{"profile_fact"},modernNative,page,pageIntent?.url!=null,documentEnabled,workspace,image=imageRemaining())
                 val sample=nextDocumentReadExample.also{nextDocumentReadExample=null}
                 val scoped=if(sample!=null&&!modernNative&&documentEnabled){
                     val candidate=ModelToolProtocol.instruction(weather,search,canCalculate,route,
                         profileCandidate?.let{"profile_fact"},false,page,pageIntent?.url!=null,true,workspace,
-                        documentReadExample=sample)
+                        documentReadExample=sample,image=imageRemaining())
                     val added=ContextBuilder.estimate(ChatMessage("system",candidate))-ContextBuilder.estimate(ChatMessage("system",standard))
                     // Only the ephemeral example differs. Never displace
                     // retained evidence or change authorization to fit it.
@@ -1170,7 +1199,7 @@ internal object GenerationRunner {
                         if(firstOutputMillis==null)firstOutputMillis=synthesisStart?.let{(backend.elapsedMillis()-it).coerceAtLeast(0L)}
                     }
                     val safeDelta=gate.accept(delta)
-                    if(documentRepairInstruction==null&&calculatorRepairInstruction==null&&missingDocumentCoverage().isEmpty()&&(pageIntent==null||confirmedPage)&&(!documentProofRequired||confirmedDocument))visible(safeDelta,if(singleProvenance)roundEvidence else emptyList(),if(singleProvenance)roundCitations else emptyMap())
+                    if(!imageEnabled&&documentRepairInstruction==null&&calculatorRepairInstruction==null&&missingDocumentCoverage().isEmpty()&&(pageIntent==null||confirmedPage)&&(!documentProofRequired||confirmedDocument))visible(safeDelta,if(singleProvenance)roundEvidence else emptyList(),if(singleProvenance)roundCitations else emptyMap())
                 }
                 try{
                     val messages=messagesForRound(canCall)
@@ -1206,6 +1235,7 @@ internal object GenerationRunner {
                             else->"Модель не запросила чтение полного файла. Передана только ограниченная справка о вложении."
                         })
                     if(r is ModelToolProtocol.Reply.Answer&&thisInfo?.outputTruncated==true){
+                        if(imageEnabled)throw PrepFailure("Модель не завершила вызов генератора. Запрос к Tooken не отправлен.")
                         if(missingDocumentCoverage().isNotEmpty())throw PrepFailure(incompleteCoverageMessage())
                         // Preserve the exact safe answer (including any held gate suffix).
                         // Output-limit termination is not a successful complete answer.
@@ -1296,6 +1326,7 @@ internal object GenerationRunner {
                         throw PrepFailure(part.message)
                     }
                     is ModelToolProtocol.Reply.Answer->{
+                        if(imageEnabled)throw PrepFailure("Модель не вызвала генератор. Изображение не создано, запрос к Tooken не отправлен.")
                         val missing=missingDocumentCoverage()
                         if(missing.isNotEmpty()){
                             // One additional doc-only model request; do not
@@ -1378,6 +1409,24 @@ internal object GenerationRunner {
                             }
                             var evidence:String?=null
                             when(requested){
+                                ModelToolProtocol.Tool.GenerateImage->{
+                                    if(!imageEnabled||toolRounds!=1||!usedOperations.add("generate_image"))
+                                        throw PrepFailure("Генерация изображений не разрешена для этого сообщения.")
+                                    job.call.check()
+                                    stage="image"
+                                    progress("Создаю изображение")
+                                    val create=checkNotNull(backend.generateImage)
+                                    val made=create(checkNotNull(imageSettings),checkNotNull(imageBrief),job.call)
+                                    generatedImage=made
+                                    if(validatedGeneratedImage(made)==null)throw PrepFailure("Не удалось подтвердить изображение.")
+                                    job.call.check()
+                                    // The typed receipt is the answer. No extra chat round,
+                                    // second image POST, or fake provider Markdown link.
+                                    answerEvidence=emptyList();answerCitations=emptyMap()
+                                    collected.setLength(0);collected.append("Изображение готово.")
+                                    finalCompleted=true
+                                    return
+                                }
                                 is ModelToolProtocol.Tool.Weather->{
                                     if(!publicAllowed||!usedOperations.add("weather"))throw PrepFailure("Погодный запрос не разрешён или уже выполнен.")
                                     val intent=ModelToolProtocol.weatherIntent(requested,req.messages,key)?:throw PrepFailure("Модель не подтвердила указанный пользователем город. Уточни место.")
@@ -1776,12 +1825,14 @@ internal object GenerationRunner {
                 failure=when {
                     e is PrepFailure -> e.description
                     e is GenerationScopeFailure -> e.message ?: "Контекст проекта изменился."
+                    e is SparkImageFailure -> e.safeMessage
                     e is WebSearchException -> e.message ?: "Интернет-поиск не выполнился."
                     stage=="draft" -> "Не удалось сохранить черновик. Запрос не отправлен."
                     stage=="commit" -> "Не удалось сохранить сообщение. Запрос не отправлен."
                     stage=="prepare" -> "Не удалось подготовить сообщение или прочитать вложение."
                     stage=="artifact" && batchOutput -> "Не удалось создать весь набор файлов. Ни один файл не прикреплён. Повторный запрос не отправлен."
                     stage=="artifact" -> "Не удалось создать файл. Запрос модели завершён; повторная попытка не запускается автоматически."
+                    stage=="image" -> "Не удалось сохранить изображение. Запрос не повторён автоматически."
                     stage=="calculator" -> "Не удалось выполнить локальный расчёт. Повторный запрос модели автоматически не отправляется."
                     stage=="agent" -> "Не удалось подтвердить действие Agent. Проверь память или расписание перед повтором."
                     e is ApiException && e.statusCode in listOf(401,403) -> "API не принял ключ. Проверь ключ и доступ."
@@ -1831,6 +1882,11 @@ internal object GenerationRunner {
                 }
             }
             var text=collected.toString()
+            if(generatedImage!=null&&(!finalCompleted||job.call.isCanceled)){
+                discardGeneratedImage()
+                text=""
+                if(job.call.isCanceled)failure="Генерация изображения остановлена. Запрос не повторён."
+            }
             if(batchOutput&&(!finalCompleted||job.call.isCanceled)){
                 if(stagedArtifacts.isNotEmpty()){
                     discardStagedArtifacts()
@@ -1878,15 +1934,24 @@ internal object GenerationRunner {
                     reportedModelConflict=info?.modelConflict==true
                 )
                 val final=base.copy(messages=base.messages+ChatMessage("assistant",text,id=job.assistantId,createdAt=assistantCreatedAt,webSources=answerEvidence,boundWebEvidence=answerCitations.isNotEmpty(),researchPlan=researchPlan,answerPassport=passport,
-                    weatherCard=weatherCard,generationProgress=ledger.progressEntries(job),routeCard=routeCard,awaitingWeatherCity=awaitingWeatherCity,chatArtifact=chatArtifact,awaitingArtifactFormat=awaitingArtifactFormat,calculatorValue=calculatorValue,alarmReceipt=alarmReceipt,timerReceipt=timerReceipt,
-                    chatArtifactBatch=chatArtifactBatch,awaitingArtifactFormats=awaitingArtifactFormats,
+                    weatherCard=weatherCard,generationProgress=ledger.progressEntries(job)+listOfNotNull(
+                        generatedImage?.let{GenerationProgress("Изображение готово",backend.nowMillis())}),routeCard=routeCard,awaitingWeatherCity=awaitingWeatherCity,chatArtifact=chatArtifact,awaitingArtifactFormat=awaitingArtifactFormat,calculatorValue=calculatorValue,alarmReceipt=alarmReceipt,timerReceipt=timerReceipt,
+                    chatArtifactBatch=chatArtifactBatch,awaitingArtifactFormats=awaitingArtifactFormats,generatedImage=generatedImage,
                     unifiedScope=if(!directTool&&UnifiedConversation.eligible(req.thread))
                         UnifiedConversation.scope(req.config.baseUrl,req.settings.model) else null),updatedAt=backend.nowMillis())
                 try {
                     // Single assistant persistence path, stable message ID, no retries or
                     // competing onPause/onDestroy final writes.
+                    if(generatedImage!=null)job.call.check()
                     backend.save(final)
                     durable=final
+                    if(generatedImage!=null){
+                        // Stop wins until the final checked save starts; once
+                        // the receipt is durably attached, this result is done.
+                        imageCommitted=true
+                        progress("Изображение готово")
+                    }
+                    generatedImage=null
                     partial.clear()
                     stagedArtifacts.clear()
                 } catch (e:Exception) {
@@ -1896,7 +1961,12 @@ internal object GenerationRunner {
                         scopeInvalidated=true
                         e.authoritative?.let{durable=it}
                     }
-                    failure=if(chatArtifactBatch.isNotEmpty()){
+                    failure=if(generatedImage!=null){
+                        discardGeneratedImage()
+                        text=""
+                        if(job.call.isCanceled)"Генерация изображения остановлена. Запрос не повторён."
+                        else "Не удалось прикрепить изображение к истории. Запрос не повторён."
+                    }else if(chatArtifactBatch.isNotEmpty()){
                         discardStagedArtifacts()
                         text=""
                         "Не удалось сохранить набор в истории. Ни один файл не прикреплён; повторный запрос не отправлен."
@@ -1910,7 +1980,8 @@ internal object GenerationRunner {
             }
             if(text.isBlank())partial.clear()
             if(stagedArtifacts.isNotEmpty())discardStagedArtifacts()
-            ledger.finish(job,durable,text,context,failure,job.call.isCanceled,usage,sent,scopeInvalidated,answerCitations)
+            if(generatedImage!=null)discardGeneratedImage()
+            ledger.finish(job,durable,text,context,failure,job.call.isCanceled&&!imageCommitted,usage,sent,scopeInvalidated,answerCitations)
         }
     }
 }
