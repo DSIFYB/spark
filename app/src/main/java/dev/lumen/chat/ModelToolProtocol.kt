@@ -6,6 +6,19 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 
+/** Short built-in skills attached only to tools offered on the current turn.
+ * These are app-owned, never user-visible prompts or permission grants. */
+internal object SparkToolSkills {
+    const val CALCULATOR = "expressions: array of 1–12 quoted complete expressions; decimal/scientific numbers, + - * / ^ and parentheses. Percent: 80*25/100. At most one round(x) or trunc(x) per expression; no sqrt, variables, equals, code or round(x,2). Optional sum(1;2), mean(1;2), percent(25;80); use semicolons. Batch independent expressions; use verified results before dependent calculations."
+    const val WEATHER = "city: exact public city/region/country from the user; no translation or guessed place. finish=true for the card, false for further explanation."
+    const val ROUTE = "from/to: exact public named cities/regions, no addresses or translation. finish=true for the card, false to explain."
+    const val SEARCH = "queries: 1–3 short public keyword phrases; use automatically for current facts. Never send the full message, private data, files or history. Use returned evidence; do not invent sources."
+    const val PAGE = "Use only the exact page_id from this turn's search; no URL, guessed ID or JavaScript. Read when excerpts lack evidence."
+    const val WORKSPACE = "No arguments. Build/edit/run only the requested project/files in this chat; for chat-only code explain without this tool. Verify actual output."
+    const val ACTION = "Use only the exact currently authorized action, no extra parameters. Claim success only from the actual receipt."
+    const val REPAIR = "Previous calculator arguments were rejected; no calculation ran. Send exactly one calculator call with expressions as an array of quoted complete arithmetic strings, e.g. [\"(80*25)/100\"]. Rebuild from the current user request; preserve arithmetic, not the rejected frame. No other tool or prose."
+}
+
 /** Strict leading fallback protocol; native providers use the same schema and
  * validation. No raw request, quoted instruction, model prose or external data
  * directly executes an operation. */
@@ -50,12 +63,10 @@ internal object ModelToolProtocol {
     private val framePrefixes=frames+REJECTED_WRAPPER+REJECTED_TOOL_CALLS_WRAPPER
     fun instruction(weather:Boolean,search:Boolean,calculator:Boolean,route:Boolean,localAction:String?=null,native:Boolean=false,pageRead:Boolean=false,explicitPage:Boolean=false,document:Boolean=false,workspace:Boolean=false,documentReadExample:Tool.DocumentRead?=null):String {
         val names=buildList{
-            if(weather)add("weather: city = public city/region/country as named by user (no translation); finish=true to show the card, false to continue")
-            if(route)add("route: from/to = public cities/regions as named by user (no translation or addresses); finish=true to show route, false to explain")
-            if(search)add("search: auto-use for changing facts. "+(if(native)"" else "queries = 1–3 phrases. ")+
-                "Use concise public keywords from the current request, never the full instruction, private data, attachments or history")
-            if(pageRead)add("read_page: "+(if(explicitPage)"source=user for the one link requested; read before answering" else "source=exact page_id issued by this turn's search, only if excerpts lack needed evidence")+
-                ". No URL, guessed ID or JavaScript")
+            if(weather)add("weather: "+SparkToolSkills.WEATHER)
+            if(route)add("route: "+SparkToolSkills.ROUTE)
+            if(search)add("search: "+SparkToolSkills.SEARCH)
+            if(pageRead)add("read_page: "+(if(explicitPage)"source=user for the one link requested; read before answering. No URL or guessed ID." else "source: "+SparkToolSkills.PAGE))
             if(document){
                 add(SparkDocumentSkill.READ_SCOPE)
                 if(!native)add("document_inspect: source ONLY (no start/end); returns unit kind/count")
@@ -63,12 +74,9 @@ internal object ModelToolProtocol {
                 add("document_search: "+(if(native)"literal keyword" else "source, query (literal keyword), start (1-based integer)")+
                     "; matches don't mean full coverage. For either tool, continue from next_start as needed")
             }
-            if(workspace)add("workspace_task: "+(if(native)"" else "no arguments; ")+
-                "build, edit or run only the requested project/files in this chat workspace; explain or show chat-only code without it")
-            if(calculator)add("calculator: "+(if(native)"" else "expressions = 1–${ModelCalculatorTool.MAX_CALLS}; ")+
-                "numbers, decimals, + - * / ^ (); at most one round/trunc per expression."+if(native)"" else " ${ModelCalculatorTool.BATCH_GUIDANCE}")
-            if(localAction!=null)add("agent_action: "+(if(native)"select only the authorized action" else "action=$localAction exactly")+
-                "; no extra parameters."+if(localAction=="profile_fact")" Choose to remember the eligible durable preference only when appropriate." else "")
+            if(workspace)add("workspace_task: "+SparkToolSkills.WORKSPACE)
+            if(calculator)add("calculator: "+SparkToolSkills.CALCULATOR)
+            if(localAction!=null)add("agent_action: "+(if(native)"" else "action=$localAction exactly. ")+SparkToolSkills.ACTION+if(localAction=="profile_fact")" Choose to remember the eligible durable preference only when appropriate." else "")
         }
         if(names.isEmpty())return "No tools are available. Answer honestly; never claim an operation or live lookup ran."
         val format=if(native)"For a tool call, use one supplied function per response, no prose."
@@ -82,7 +90,7 @@ internal object ModelToolProtocol {
                     }?:Tool.DocumentRead("d1",1,1))
                     workspace->fallbackText(Tool.WorkspaceTask)
                     pageRead&&explicitPage->fallbackText(Tool.ReadPage("user"))
-                    calculator->"$MARKER\n{\"tool\":\"calculator\",\"expressions\":[\"2+2\"]}"
+                    calculator->fallbackText(Tool.Calculator(listOf("2+2")))
                     weather->fallbackText(Tool.Weather("Москва, Россия",true))
                     route->fallbackText(Tool.Route("Москва","Тула",true))
                     search->fallbackText(Tool.Search(listOf("Mars rover launch date")))
@@ -186,6 +194,23 @@ internal object ModelToolProtocol {
     }
     fun native(name:String,args:String):Tool?=
         if(args.length>MAX_FRAME||!NativeToolContract.knownName(name))null else FlatJson(args).read()?.let{parse(name,it)}
+    private fun rejectedCalculatorFields(fields:Map<String,Any>):Boolean {
+        if(fields.keys==setOf("expression"))return (fields["expression"] as? String)?.let{it.length in 1..4096&&CalculatorIntent.arithmeticExpression(it)!=null}==true
+        if(fields.keys!=setOf("expressions"))return false
+        val raw=fields["expressions"] as? List<*> ?: return false
+        val list=raw.map{it as? String?:return false}
+        // Bound cumulative bytes and recognize numeric-looking expressions only.
+        // Deliberately exclude prose, paths, marker strings, secrets and controls.
+        // Unsupported common math functions qualify for correction, not execution.
+        if(ModelCalculatorTool.batchInputBytes(list)==null)return false
+        val numericFunctions=Regex("(?i)(?:sqrt|round|trunc|truncate|sum|mean|percent|sin|cos|tan|log|ln|abs)(?=\\s*\\()")
+        val numericChars="0123456789eE+−-*/×÷^() .,%=;"
+        return list.all{value->value.any{it in '0'..'9'}&&value.none{it.isISOControl()||it.isSurrogate()}&&
+            numericFunctions.replace(value,"").all{it in numericChars}}&&parse("calculator",fields)==null
+    }
+    fun rejectedNativeCalculator(name:String,args:String):Boolean = name=="calculator"&&args.length<=MAX_FRAME&&
+        FlatJson(args).read()?.let(::rejectedCalculatorFields)==true
+
     fun fallbackText(tool:Tool):String{
         val pairs=when(tool){
             is Tool.Weather->JSONObject().put("tool","weather").put("city",tool.city).put("finish",tool.finish)
@@ -197,7 +222,12 @@ internal object ModelToolProtocol {
             is Tool.DocumentSearch->JSONObject().put("tool","document_search").put("source",tool.source).put("query",tool.query).put("start",tool.start)
             Tool.WorkspaceTask->JSONObject().put("tool","workspace_task")
             is Tool.Local->JSONObject().put("tool","agent_action").put("action",tool.action)
-            is Tool.Calculator->return ModelCalculatorTool.requestText(ModelCalculatorTool.Reply.Calls(tool.expressions))
+            is Tool.Calculator->{
+                // Reuse the legacy serializer's full validation even for a typed
+                // internal call constructed outside the provider parser.
+                val checked=ModelCalculatorTool.requestText(ModelCalculatorTool.Reply.Calls(tool.expressions))
+                JSONObject().put("tool","calculator").put("expressions",JSONObject(checked.substringAfter('\n')).getJSONArray("expressions"))
+            }
         }
         return MARKER+"\n"+pairs.toString()
     }
@@ -226,6 +256,14 @@ internal object ModelToolProtocol {
             }
             if(isFrame&&i<delta.length){val tail=delta.substring(i);if(tail.length>MAX_FRAME)failed=true else buffer.append(tail)}
             return ""
+        }
+        fun rejectedCalculatorFrame():Boolean {
+            if(!isFrame||failed||fenced||rejectedWrapper||rejectedToolCallsWrapper)return false
+            val fields=FlatJson(buffer.toString().trim()).read(allowArgumentWrapper=true)?:return false
+            if(fields["tool"]!="calculator")return false
+            val wrapped=fields["arguments"] as? WrappedArguments
+            if(wrapped!=null)return fields.keys==setOf("tool","arguments")&&rejectedCalculatorFields(wrapped.fields)
+            return rejectedCalculatorFields(fields.filterKeys{it!="tool"})
         }
         /** A rejected, bounded reserved frame may trigger a document-only
          * re-prompt, never parsing or executing the invalid original. */
@@ -359,7 +397,7 @@ internal object ModelToolProtocol {
             add("document_search","Search retained local document for literal text. Start is 1-based; continue from next_start. Not web search.",JSONObject().put("source",prop("string")).put("query",prop("string")).put("start",unitProp()),"source","query","start")
         }
         if(workspace)add("workspace_task","Build, edit or run the explicitly requested project or source files in this chat. No parameters or added instructions. Returns a real task on the current user turn.",JSONObject())
-        if(calculator)add("calculator","Exact local arithmetic expressions, numeric operations only. ${ModelCalculatorTool.BATCH_GUIDANCE}",JSONObject().put("expressions",arr(ModelCalculatorTool.MAX_CALLS)),"expressions")
+        if(calculator)add("calculator","Exact local arithmetic; one batch of quoted independent expressions. Follow the calculator skill syntax.",JSONObject().put("expressions",arr(ModelCalculatorTool.MAX_CALLS)),"expressions")
         if(authorised!=null)add("agent_action",if(authorised=="profile_fact")"Remember the latest explicitly eligible durable preference in enabled profile memory. The app validates it; no parameters." else "Select this exact user-authorized local action; do not provide parameters.",JSONObject().put("action",prop("string").put("enum",JSONArray(listOf(authorised)))),"action")
         return list
     }

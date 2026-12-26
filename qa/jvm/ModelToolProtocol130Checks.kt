@@ -57,6 +57,23 @@ fun main(){
         check(arr.getJSONObject(2).getString("role")=="tool"&&arr.getJSONObject(2).getString("content")=="Actual forecast")
         check(text.toString()=="Фактический результат.")
     }
+    test("native SSE whitespace before and after a complete calculator call is not mixed prose"){
+        val args="""{"expressions":["2+2"]}"""
+        val end="data: [DONE]\n\n"
+        val blank=delta(JSONObject().put("content"," \n"))
+        val body=blank+delta(chunk("calc_1","calculator",args))+blank+delta(JSONObject(),"tool_calls")+end
+        var actual:List<NativeToolCall> = emptyList();val text=StringBuilder()
+        OpenAiTransport{NativeSocket(it,body,"text/event-stream")}.streamNative(cfg,"native",listOf(RequestMessage("user","calculate 2+2")),"high",null,ApiCall(),NativeToolMode(defs),{},{actual=it}){text.append(it)}
+        check(actual.single()==NativeToolCall("calc_1","calculator",args)&&text.isEmpty())
+        val plain=blank+delta(JSONObject().put("content","Answer"),"stop")+end
+        OpenAiTransport{NativeSocket(it,plain,"text/event-stream")}.streamNative(cfg,"native",listOf(RequestMessage("user","hello")),null,null,ApiCall(),NativeToolMode(defs),{},{error("no tool")}){text.append(it)}
+        check(text.toString()==" \nAnswer")
+        val huge=blank+delta(chunk("calc_3","calculator",args))+delta(JSONObject().put("content"," ".repeat(4096)))+delta(JSONObject(),"tool_calls")+end
+        var oversizedCalls=0
+        check(runCatching{OpenAiTransport{NativeSocket(it,huge,"text/event-stream")}.streamNative(cfg,"native",listOf(RequestMessage("user","calculate")),null,null,ApiCall(),NativeToolMode(defs),{},{oversizedCalls++}){}}.isFailure&&oversizedCalls==0)
+        val mixed=delta(chunk("calc_2","calculator",args))+delta(JSONObject().put("content","not whitespace"))+delta(JSONObject(),"tool_calls")+end
+        check(runCatching{OpenAiTransport{NativeSocket(it,mixed,"text/event-stream")}.streamNative(cfg,"native",listOf(RequestMessage("user","calculate")),null,null,ApiCall(),NativeToolMode(defs),{},{error("mixed call must not execute")}){}}.isFailure)
+    }
     test("native tool truncation, mixed prose and multiple calls cannot reach executor"){
         val args="""{"city":"Москва","finish":true}"""
         for(stream in listOf(

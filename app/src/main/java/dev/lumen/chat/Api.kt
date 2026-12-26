@@ -357,7 +357,7 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
                     verifyToolFinish(finishReason,calls!=null&&calls.length()>0)
                     if(calls!=null&&calls.length()>0){
                         checkProviderFinish(finishReason)
-                        if(mode==null||!mode.allowCalls||text.isNotBlank())invalidNativeFrame("API вернул неподдерживаемый вызов инструмента.")
+                        if(mode==null||!mode.allowCalls||text.isNotBlank()||text.length>4096)invalidNativeFrame("API вернул неподдерживаемый вызов инструмента.")
                         val accumulator=NativeToolContract.Accumulator()
                         accumulator.accept(calls,complete=true)
                         publishCalls(accumulator.finish(finishReason))
@@ -503,6 +503,10 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
         var done = false
         var eventType = ""
         var firstLine = true
+        // Native compatible SSE can emit an empty formatting delta before a call.
+        // Hold only bounded leading whitespace; never accept actual mixed prose.
+        val pendingNativeWhitespace=StringBuilder()
+        var nativeWhitespaceChars=0
 
         fun dispatch() {
             if(eventType=="error")throw ApiException("API прервал генерацию с ошибкой.",interruption=ApiInterruption.PROVIDER_TERMINATED)
@@ -540,12 +544,22 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
             if(nativeRows!=null&&nativeRows.length()>0){
                 if(native==null)invalidNativeFrame("API вернул вызов инструмента без разрешения.")
                 native.accept(nativeRows)
+                pendingNativeWhitespace.setLength(0)
             }
             if(text.isNotEmpty()){
-                native?.sawText=true
                 call.check()
-                sawText = true
-                onDelta(text)
+                if(native!=null&&!native.sawText&&text.isBlank()&&text.length<=4096-nativeWhitespaceChars){
+                    nativeWhitespaceChars+=text.length
+                    if(!native.seen)pendingNativeWhitespace.append(text)
+                }else{
+                    if(native?.seen==true)invalidNativeFrame("API вернул неподдерживаемый вызов инструмента.")
+                    native?.sawText=true
+                    sawText = true
+                    if(pendingNativeWhitespace.isNotEmpty()){
+                        onDelta(pendingNativeWhitespace.toString());pendingNativeWhitespace.setLength(0)
+                    }
+                    onDelta(text)
+                }
             }
             checkProviderFinish(finishReason)
             if (finishReason!=null){
@@ -580,6 +594,9 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
         }
         if (!done && terminalReason==null) throw ApiException("Поток оборвался до завершения ответа.",interruption=ApiInterruption.DISCONNECTED)
         verifyToolFinish(terminalReason,native?.seen==true)
+        if(native?.seen!=true&&pendingNativeWhitespace.isNotEmpty()){
+            call.check();sawText=true;onDelta(pendingNativeWhitespace.toString())
+        }
         if (!sawText&&native?.seen!=true) throw ApiException("Модель не вернула текст ответа.")
         return lastUsage
     }

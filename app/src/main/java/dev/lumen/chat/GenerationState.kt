@@ -991,6 +991,9 @@ internal object GenerationRunner {
             var documentRepairCount=0
             var documentContentProgressSinceRepair=false
             var rejectedDocumentFrame=false
+            var rejectedCalculatorFrame=false
+            var calculatorRepairInstruction:String?=null
+            var calculatorRepairUsed=false
             var finalArtifactReply:ChatArtifactReply?=null
             val modernNative=genericEnabled&&req.supportsNativeTools&&(artifactIntent==null||documentEnabled)
             val definitions=if(modernNative)ModelToolProtocol.definitions(publicAllowed,publicAllowed,calculatorEnabled,publicAllowed,profileCandidate?.let{"profile_fact"},pageEnabled,documentEnabled,workspaceEnabled)else org.json.JSONArray()
@@ -1095,7 +1098,7 @@ internal object GenerationRunner {
                 val messages=remote.toMutableList()
                 if(calculatorEnabled||genericEnabled){
                     val canCalculate=calculatorRemaining()&&documentRepairInstruction==null
-                    val instructions=if(canCall&&genericEnabled&&(toolRounds>0||documentRepairInstruction!=null))followUpInstruction(canCalculate)else calculatorInstruction
+                    val instructions=if(canCall&&genericEnabled&&(toolRounds>0||documentRepairInstruction!=null||calculatorRepairInstruction!=null))followUpInstruction(canCalculate)else calculatorInstruction
                     val cap=if(canCall)instructions+
                         (if(documentEnabled)"\nRemaining local document tool calls: "+(maxToolRounds-toolRounds)+". Use only the catalogue aliases: "+documentTurn.aliases().joinToString(", ")+"." else "")+
                         (if(canCalculate)"\nRemaining local expressions: "+(ModelCalculatorTool.MAX_CALLS-expressionCount)+"." else "")
@@ -1106,7 +1109,7 @@ internal object GenerationRunner {
                     else messages.add(0,RequestMessage("system",actualCap))
                 }
                 messages.addAll(exchanges)
-                (artifactRepairInstruction?:documentRepairInstruction)?.let{guidance->
+                (artifactRepairInstruction?:documentRepairInstruction?:calculatorRepairInstruction)?.let{guidance->
                     val i=messages.indexOfFirst{it.role=="system"}
                     if(i>=0)messages[i]=messages[i].copy(text=messages[i].text+"\n\n"+guidance)
                     else messages.add(0,RequestMessage("system",guidance))
@@ -1143,7 +1146,7 @@ internal object GenerationRunner {
                 job.call.check()
                 if(synthesisRequests>=maxModelRounds)throw PrepFailure("Достигнут предел запросов модели для этого ответа.")
                 synthesisRequests++
-                lastRoundHadDelta=false;lastRoundAccepted=false;rejectedDocumentFrame=false
+                lastRoundHadDelta=false;lastRoundAccepted=false;rejectedDocumentFrame=false;rejectedCalculatorFrame=false
                 var thisInfo:ApiResponseInfo?=null
                 var returned:ApiUsage?=null
                 var explicitRejection=false
@@ -1167,12 +1170,12 @@ internal object GenerationRunner {
                         if(firstOutputMillis==null)firstOutputMillis=synthesisStart?.let{(backend.elapsedMillis()-it).coerceAtLeast(0L)}
                     }
                     val safeDelta=gate.accept(delta)
-                    if(documentRepairInstruction==null&&missingDocumentCoverage().isEmpty()&&(pageIntent==null||confirmedPage)&&(!documentProofRequired||confirmedDocument))visible(safeDelta,if(singleProvenance)roundEvidence else emptyList(),if(singleProvenance)roundCitations else emptyMap())
+                    if(documentRepairInstruction==null&&calculatorRepairInstruction==null&&missingDocumentCoverage().isEmpty()&&(pageIntent==null||confirmedPage)&&(!documentProofRequired||confirmedDocument))visible(safeDelta,if(singleProvenance)roundEvidence else emptyList(),if(singleProvenance)roundCitations else emptyMap())
                 }
                 try{
                     val messages=messagesForRound(canCall)
                     val phase=when{
-                        artifactRepairInstruction!=null||documentRepairInstruction!=null->SparkApiDiagnostics.ModelPhase.FORMAT_REPAIR
+                        artifactRepairInstruction!=null||documentRepairInstruction!=null||calculatorRepairInstruction!=null->SparkApiDiagnostics.ModelPhase.FORMAT_REPAIR
                         toolRounds>0->SparkApiDiagnostics.ModelPhase.TOOL_FOLLOW_UP
                         artifactIntent!=null->SparkApiDiagnostics.ModelPhase.ARTIFACT_SYNTHESIS
                         else->SparkApiDiagnostics.ModelPhase.INITIAL_ANSWER
@@ -1187,6 +1190,8 @@ internal object GenerationRunner {
                         ?:gate.finish()
                     rejectedDocumentFrame=r is ModelToolProtocol.Reply.Invalid&&!modernNative&&
                         thisInfo?.outputTruncated!=true&&gate.rejectedDocumentFrame(documentTurn.aliases())
+                    rejectedCalculatorFrame=r is ModelToolProtocol.Reply.Invalid&&thisInfo?.outputTruncated!=true&&
+                        (nativeCall?.let{ModelToolProtocol.rejectedNativeCalculator(it.name,it.arguments)}?:gate.rejectedCalculatorFrame())
                     if(r is ModelToolProtocol.Reply.Call&&thisInfo?.outputTruncated==true)
                         throw PrepFailure("Модель не завершила запрос инструмента. Действие не выполнено.")
                     if(artifactIntent!=null&&thisInfo?.outputTruncated==true)throw PrepFailure("Провайдер прервал вывод файла по лимиту. Файл не создан; попробуй запрос меньшего объёма.")
@@ -1241,6 +1246,28 @@ internal object GenerationRunner {
             while(true){
                 when(val part=activeReply){
                     is ModelToolProtocol.Reply.Invalid->{
+                        // Dedicated format repair, only before any tool execution on a
+                        // standalone arithmetic turn. Never replay a transport failure or
+                        // rejected frame; preserve the existing three-request ceiling.
+                        if(rejectedCalculatorFrame&&!calculatorRepairUsed&&permittedRound&&roundCanCall()&&
+                            standaloneModelCalculation&&calculatorRemaining()&&toolRounds==0&&genericEnabled&&
+                            !documentEnabled&&!workspaceEnabled&&profileCandidate==null&&pageIntent==null&&
+                            collected.isBlank()&&artifactEnvelope.isEmpty()){
+                            val example=if(modernNative)" Native function calculator, arguments {\"expressions\":[\"2+2\"]}." else
+                                " Output only "+ModelToolProtocol.fallbackText(ModelToolProtocol.Tool.Calculator(listOf("2+2")))+" with the actual expression."
+                            val guidance=SparkToolSkills.REPAIR+example
+                            val cost=ContextBuilder.estimate(ChatMessage("system",guidance))+16
+                            if(initialEstimate.toLong()+supplementalEstimate+cost<=contextBudget){
+                                calculatorRepairUsed=true;calculatorRepairInstruction=guidance
+                                supplementalEstimate+=cost;estimatedContextTokens=initialEstimate+supplementalEstimate
+                                progress("Уточняю формат расчёта")
+                                permittedRound=roundCanCall()
+                                try{activeReply=invoke(finalEffort,permittedRound)}finally{calculatorRepairInstruction=null}
+                                if((activeReply as? ModelToolProtocol.Reply.Call)?.tool !is ModelToolProtocol.Tool.Calculator)
+                                    throw PrepFailure(part.message)
+                                continue
+                            }
+                        }
                         // At most two bounded doc-only format retries. A
                         // second is permitted only after new verified content
                         // evidence since the first, never on consecutive invalid
@@ -1623,7 +1650,7 @@ internal object GenerationRunner {
                             expressionCount+part.expressions.size>ModelCalculatorTool.MAX_CALLS||synthesisRequests>=maxModelRounds||
                             batchBytes==null||batchBytes>ModelCalculatorTool.MAX_INPUT_BYTES_PER_TURN-expressionBytes)
                             throw PrepFailure("Достигнут предел локальных расчётов для этого ответа. Дополнительный запрос не отправлен.")
-                        val envelope=ModelCalculatorTool.requestText(part)
+                        val envelope=if(genericEnabled)ModelToolProtocol.fallbackText(requested) else ModelCalculatorTool.requestText(part)
                         val requestCost=ContextBuilder.estimate(ChatMessage("assistant",envelope))
                         if(initialEstimate.toLong()+supplementalEstimate+requestCost+64>contextBudget)
                             throw PrepFailure("Не хватает контекста для результата калькулятора. Увеличь бюджет; расчёт не выполнен.")

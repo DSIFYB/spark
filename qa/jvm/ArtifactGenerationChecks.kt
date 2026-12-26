@@ -108,16 +108,27 @@ fun main(){
             check(cs==1&&fs==0&&stopped.stopped&&stopped.text.isEmpty()&&stopped.thread.messages.none{it.chatArtifact!=null})
             // Explicit web mode retains the file protocol instead of forcing Work.
             val web=req(ChatThread(title="Document with search",draft="Сделай доклад о фотосинтезе и оформи в ворде"),mode=ResearchMode.WEB)
-            val (done,cc,fc)=run(web){_,_,messages,delta->
-                check(messages.last().text.contains("Spark local file capability"))
+            // The former [1] fixture predates receipt-bound citations. Keep it as
+            // a negative, without weakening product validation or the frozen gate.
+            val (unbound,uc,uf)=run(web){_,_,messages,delta->
                 check(messages.last().text.contains("Photosynthesis uses light."))
                 delta("```spark-document report.docx\n# Фотосинтез\n\nЭнергия света используется растениями. [1]\n```")
+            }
+            check(uc==1&&uf==0&&unbound.failure!=null&&unbound.thread.messages.none{it.chatArtifact!=null})
+            val validWeb=req(ChatThread(title="Document with bound search",draft=web.thread.draft),mode=ResearchMode.WEB)
+            val source=WebSource("Public source","https://public.example.org/photosynthesis","Photosynthesis uses light.")
+            val citation=WebCitationEvidence.marker(source)
+            val (done,cc,fc)=run(validWeb){_,_,messages,delta->
+                check(messages.last().text.contains("Spark local file capability"))
+                check(messages.last().text.contains("Photosynthesis uses light."))
+                check(messages.last().text.contains(citation))
+                delta("```spark-document report.docx\n# Фотосинтез\n\nЭнергия света используется растениями. $citation\n```")
             }
             check(cc==1&&fc==1&&done.failure==null&&done.text=="Создан файл «report.docx».")
             val fromDisk=checkNotNull(ChatStore(ctx).getChat(done.chatId)!!.messages.last().chatArtifact)
             java.util.zip.ZipFile(ChatArtifact.materialize(ctx,fromDisk).file).use{zip->
                 val xml=zip.getInputStream(zip.getEntry("word/document.xml")).bufferedReader().readText()
-                check("Энергия света используется растениями." in xml)
+                check("Энергия света используется растениями." in xml&&source.url in xml&&citation !in xml)
             }
         }
         println("$groups quick chat artifact generation groups passed (production runner/local ArtifactStore; mock model, no network)")
