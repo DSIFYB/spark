@@ -1112,10 +1112,42 @@ class ChatStore private constructor(context: Context, private val keyOverride: (
         val known=candidates?:generatedImages.listFiles().orEmpty().map{it.name.removeSuffix(".new").removeSuffix(".bak")}.toSet()
         val todo=known.filter(::validLocalId).toSet()
         if(todo.isEmpty())return@synchronized
-        val retained=try{
-            readLocalRecords(chats,{true},::getChat,strict=true).flatMap{it.generatedImageIds()}.toSet()
-        }catch(_:Exception){return@synchronized}
+        val retained=try{generatedImageRetentionIds()}catch(_:Exception){return@synchronized}
         (todo-retained).forEach{id->runCatching{ConfirmedFileCommit.deleteConfirmed(File(generatedImages,id))}}
+    }
+
+    /** Retention is deliberately more conservative than a display/share receipt.
+     * A readable record can contain a future or damaged optional receipt that
+     * the UI must suppress. Its local ID is still a reason not to delete bytes.
+     * Unidentifiable references or message shapes make reclamation unsafe.
+     * Read one existing chat at a time under the same storage lock, never
+     * rewrite its metadata or use these IDs as read/share authorization. */
+    private fun generatedImageRetentionIds():Set<String> = buildSet {
+        for(chatId in localIds(chats)){
+            val raw=readImageRetentionRecord(chatFile(chatId))?:continue
+            decodeChat(chatId,raw) // retain existing chat identity/record validation
+            val messages=raw.getJSONArray("messages")
+            for(i in 0 until messages.length()){
+                val message=messages.getJSONObject(i)
+                if(!message.has("generatedImage"))continue
+                val receipt=message.getJSONObject("generatedImage")
+                val id=receipt.opt("id") as? String?:throw IOException("Неизвестная ссылка на изображение")
+                if(!validLocalId(id))throw IOException("Некорректная ссылка на изображение")
+                add(id)
+            }
+        }
+    }
+
+    /** Android JSONObject can silently accept duplicate keys or loose syntax;
+     * it is not suitable for proving that a blob is unreferenced. This bound
+     * and strict decoding apply only to reclamation, never history readability. */
+    private fun readImageRetentionRecord(file:File):JSONObject? = try {
+        val bytes=ConfirmedFileCommit.readBounded(file,16*1024*1024)
+        val text=Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+        ApiWireJson.objectOrNull(text)?:throw IOException("Не удалось подтвердить ссылки на изображения")
+    }catch(e:FileNotFoundException){
+        if(file.exists()||File(file.path+".bak").exists())throw e
+        null // an unpublished .new record is not a committed reference
     }
 
     fun listProjects(): List<ChatProject> = synchronized(lock) {
