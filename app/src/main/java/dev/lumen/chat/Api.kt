@@ -132,6 +132,37 @@ private fun verifyToolFinish(reason:String?,seen:Boolean){
     if(reason=="function_call" || reason=="tool_calls" && !seen)invalidNativeFrame()
 }
 
+/** The ordinary text projection deliberately ignores unknown parts. That is
+ * not evidence of an empty native tool envelope. Keep that projection for
+ * ordinary answers, but never release a call from an ambiguous envelope. */
+private fun hasUnexpectedNativeContent(part:JSONObject?):Boolean {
+    if(part==null)return false
+    if(!blankNativeRefusal(part.opt("refusal"))||!part.isNull("audio"))return true
+    return when(val content=part.opt("content")){
+        null,JSONObject.NULL,is String->false
+        is JSONArray->(0 until content.length()).any{!plainNativeTextPart(content.optJSONObject(it))}
+        else->true
+    }
+}
+private fun blankNativeRefusal(value:Any?):Boolean =
+    value==null||value==JSONObject.NULL||value is String&&value.isBlank()
+
+private fun plainNativeTextPart(part:JSONObject?):Boolean {
+    if(part==null||providerTextPart(part)==null)return false
+    return part.keys().asSequence().all { key ->
+        when(key){
+            "type","text"->true
+            "refusal"->blankNativeRefusal(part.opt(key))
+            "audio"->part.isNull(key)
+            // Known metadata placeholders, never arbitrary sibling payloads.
+            "annotations","logprobs"->part.isNull(key)||(part.opt(key) as? JSONArray)?.length()==0
+            else->false
+        }
+    }
+}
+private fun rejectMixedNativeContent():Nothing =
+    invalidNativeFrame("Модель смешала вызов инструмента с отказом или другим содержимым. Действие не выполнено.")
+
 /** Blocking API. Run on a worker thread; onDelta also runs on that worker. */
 object ApiClient {
     private val transport = OpenAiTransport { url -> url.openConnection() as HttpURLConnection }
@@ -369,6 +400,7 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
                     verifyToolFinish(finishReason,calls!=null&&calls.length()>0)
                     if(calls!=null&&calls.length()>0){
                         checkProviderFinish(finishReason)
+                        if(hasUnexpectedNativeContent(message))rejectMixedNativeContent()
                         if(mode==null||!mode.allowCalls||text.isNotBlank()||text.length>4096)invalidNativeFrame("API вернул неподдерживаемый вызов инструмента.")
                         val accumulator=NativeToolContract.Accumulator()
                         accumulator.accept(calls,complete=true)
@@ -391,6 +423,7 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
                         info.receive(obj,reportedUsage)
                     },accumulator)
                     if(accumulator?.seen==true){
+                        if(accumulator.sawUnexpectedContent)rejectMixedNativeContent()
                         if(mode?.allowCalls!=true||accumulator.sawText)invalidNativeFrame("API вернул неподдерживаемый вызов инструмента.")
                         publishCalls(accumulator.finish(accumulator.reason))
                     }
@@ -538,24 +571,32 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
             val obj = readJson(payload)
             if (obj.has("error") && !obj.isNull("error")) throw ApiException("API прервал генерацию с ошибкой.",interruption=ApiInterruption.PROVIDER_TERMINATED)
             val choice = obj.optJSONArray("choices")?.optJSONObject(0)
-            val delta=choice?.optJSONObject("delta")
+            val rawDelta=choice?.opt("delta")
+            val delta=rawDelta as? JSONObject
             val nativeRows=nativeRows(delta)
+            val hasRows=nativeRows!=null&&nativeRows.length()>0
+            // Refusal/opaque parts and malformed deltas can arrive separately
+            // from the call, even after its finish. Ordinary text is unchanged.
+            if(native!=null&&!native.sawUnexpectedContent&&
+                (rawDelta!=null&&rawDelta!=JSONObject.NULL&&delta==null||hasUnexpectedNativeContent(delta)))
+                native.sawUnexpectedContent=true
             val text=contentText(delta?.opt("content"))
             val finishReason=providerFinishReason(choice)
             if(terminalReason!=null){
                 // A compatible gateway may append usage/metadata, but may
                 // not resume visible output or change an accepted finish.
                 checkProviderFinish(finishReason)
-                if(text.isNotEmpty()||nativeRows!=null&&nativeRows.length()>0||
+                if(native?.sawUnexpectedContent==true&&(native.seen||hasRows))rejectMixedNativeContent()
+                if(text.isNotEmpty()||hasRows||
                     finishReason!=null&&finishReason!=terminalReason)
                     throw ApiException("API продолжил отправлять ответ после его завершения.")
             }
             val reportedUsage=usage(obj)
             lastUsage=lastUsage.mergeReported(reportedUsage)
             onMetadata(obj,reportedUsage)
-            if(nativeRows!=null&&nativeRows.length()>0){
+            if(hasRows){
                 if(native==null)invalidNativeFrame("API вернул вызов инструмента без разрешения.")
-                native.accept(nativeRows)
+                native.accept(checkNotNull(nativeRows))
                 pendingNativeWhitespace.setLength(0)
             }
             if(text.isNotEmpty()){
@@ -793,16 +834,16 @@ private fun reasoningEfforts(arrays: List<JSONArray>): List<String> =
         }
     }.toList()
 
+private fun providerTextPart(segment:JSONObject?):String? =
+    when(segment?.string("type")){
+        "text","output_text"->segment.string("text")
+        else->null
+    }
+
 private fun contentText(content: Any?): String = when (content) {
     is String -> content
     is JSONArray -> buildString {
-        for (i in 0 until content.length()) {
-            val segment = content.optJSONObject(i) ?: continue
-            val type = segment.string("type")
-            if (type == "text" || type == "output_text") {
-                segment.string("text")?.let(::append)
-            }
-        }
+        for (i in 0 until content.length()) providerTextPart(content.optJSONObject(i))?.let(::append)
     }
     else -> ""
 }

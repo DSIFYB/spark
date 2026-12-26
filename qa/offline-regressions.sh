@@ -8,7 +8,7 @@ mkdir -p out/qa
 R=$(mktemp -d "$PWD/out/qa/regressions.XXXXXXXX")
 CP="$APP:$T/compiler/stdlib.jar:$T/api-test-json.jar:$T/sdk/android-35/android.jar:$T/pdf/extracted/classes.jar:$T/pdf/bcprov.jar:$T/pdf/bcpkix.jar:$T/pdf/bcutil.jar"
 for jar in vendor/*.jar; do CP+=":$PWD/$jar"; done
-tests=(ImageGeneration360Checks ImagePresentation361Checks ProviderSwitchChecks PublicPageReaderChecks GenerationWorker301Checks SparkApiPolishChecks ParallelGenerationChecks AgentMemoryChecks ProjectChecks ChatMemory212Checks NavigationScopeChecks SamsungWorkLifecycleChecks WeatherCancellationChecks TimerContext240Checks SamsungAlarmTimingChecks)
+tests=(NativeToolEnvelope371Checks ImageGeneration360Checks ImagePresentation361Checks ProviderSwitchChecks PublicPageReaderChecks GenerationWorker301Checks SparkApiPolishChecks ParallelGenerationChecks AgentMemoryChecks ProjectChecks ChatMemory212Checks NavigationScopeChecks SamsungWorkLifecycleChecks WeatherCancellationChecks TimerContext240Checks SamsungAlarmTimingChecks)
 sources=()
 for test in "${tests[@]}"; do sources+=("qa/jvm/$test.kt"); done
 sha256sum "$APP"

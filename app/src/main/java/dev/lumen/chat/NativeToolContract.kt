@@ -42,6 +42,7 @@ internal object NativeToolContract {
         var seen = false
             private set
         var sawText = false
+        var sawUnexpectedContent = false
         var reason: String? = null
 
         private fun append(target: StringBuilder, value: Any?, cap: Int) {

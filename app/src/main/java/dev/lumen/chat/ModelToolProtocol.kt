@@ -82,7 +82,7 @@ internal object ModelToolProtocol {
             if(localAction!=null)add("agent_action: "+(if(native)"" else "action=$localAction exactly. ")+SparkToolSkills.ACTION+if(localAction=="profile_fact")" Choose to remember the eligible durable preference only when appropriate." else "")
         }
         if(names.isEmpty())return "No tools are available. Answer honestly; never claim an operation or live lookup ran."
-        val format=if(native)"For a tool call, use one supplied function per response, no prose."
+        val format=if(native)"One supplied function only; no prose, refusal or other parts."
             else {
                 val sample=when{
                     // A verified, bounded inspect example may replace this
