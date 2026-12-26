@@ -160,7 +160,7 @@ internal class SparkComposerDock(
         private var focusMotion:ValueAnimator?=null
         init{
             cornerRadius=SparkDesignTokens.Shape.COMPOSER_RADIUS_DP*density
-            setColor(p.soft)
+            setColor(p.surface)
             setStroke(strokeWidth,edge)
         }
         fun active(value:Boolean,animate:Boolean=true){

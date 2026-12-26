@@ -211,8 +211,8 @@ internal object SparkCompactNavigation {
         override fun onDraw(canvas:Canvas){
             super.onDraw(canvas)
             if(!current&&!hasFocus())return
-            val pad=dp(context,8)
-            val h=dp(context,5)
+            val pad=dp(context,14)
+            val h=dp(context,7)
             val left=(minOf(icon.left,caption.left)-pad).coerceAtLeast(dp(context,3)).toFloat()
             val right=(maxOf(icon.right,caption.right)+pad).coerceAtMost(width-dp(context,3)).toFloat()
             val top=(minOf(icon.top,caption.top)-h).coerceAtLeast(dp(context,3)).toFloat()

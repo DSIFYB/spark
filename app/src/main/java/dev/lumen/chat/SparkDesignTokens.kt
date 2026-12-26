@@ -66,7 +66,7 @@ internal object SparkDesignTokens {
         const val TITLE_SP=26f
         const val ANSWER_LINE_MULTIPLIER=1.42f
         const val UI_LINE_MULTIPLIER=1.08f
-        const val DOCK_SP=13f
+        const val DOCK_SP=14f
         const val COMPOSER_SP=16f
         const val DOCK_SELECTED_WEIGHT=630
     }
@@ -85,10 +85,10 @@ internal object SparkDesignTokens {
         const val PANEL_RADIUS_DP=19
         const val HEADER_DP=56
         const val DOCK_DP=52
-        const val DOCK_SELECTION_RADIUS_DP=16
-        const val DOCK_ICON_DP=21
+        const val DOCK_SELECTION_RADIUS_DP=18
+        const val DOCK_ICON_DP=23
         const val COMPOSER_RADIUS_DP=27
-        const val PRIMARY_DISC_DP=34
+        const val PRIMARY_DISC_DP=38
         const val COMPOSER_PAD_DP=3
     }
 

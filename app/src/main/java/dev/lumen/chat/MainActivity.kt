@@ -1192,7 +1192,9 @@ class MainActivity : Activity() {
         val open=task.openQuestion
         if(open!=null)tools.addView(label(open.question,15f).apply{setTextIsSelectable(true)},ww())
         task.artifacts.forEach{artifact->
-            tools.addView(buttonLink(artifact.name){openUnifiedArtifact(chat.id,task.id,artifact.id)},ww())
+            resultFile(tools,artifact.name,artifact.format,artifact.sizeBytes,
+                {openUnifiedArtifact(chat.id,task.id,artifact.id)},
+                {requestUnifiedArtifactExport(chat.id,task.id,artifact.id,artifact.mime,artifact.name)})
         }
         tools.addView(buttonLink(
             if(task.status==WorkStatus.DRAFT||task.status==WorkStatus.INTERRUPTED||task.openQuestion!=null)
@@ -1541,10 +1543,10 @@ class MainActivity : Activity() {
     private fun answerFont()=if(fontStyle()=="book") serif else readingSans
     /** One focusable action per row. Suggestions only populate the current editor. */
     private fun startRow(symbol:String,title:String,action:()->Unit)=row().apply {
-        minimumHeight=dp(52);background=tap(Color.TRANSPARENT,14)
-        setPaddingRelative(dp(2),dp(8),dp(2),dp(8))
+        minimumHeight=dp(60);background=tap(colors.surface,18)
+        setPaddingRelative(dp(12),dp(10),dp(13),dp(10))
         isFocusable=true;contentDescription=title
-        addView(decorative(symbol).apply{glyphColor=colors.muted},lp(dp(24),dp(24)))
+        addView(decorative(symbol).apply{glyphColor=colors.ink;background=card(colors.soft,12)},lp(dp(36),dp(36)))
         addView(label(title,15f,colors.ink,medium()).apply{
             setPaddingRelative(dp(10),0,dp(8),0)
             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -1606,22 +1608,27 @@ class MainActivity : Activity() {
                 val connected=key.isNotBlank() && settings.model.isNotBlank()
                 val compact=resources.configuration.screenWidthDp<360 || resources.configuration.fontScale>1.3f
                 val welcome=vbox().apply{gravity=Gravity.START}
-                welcome.addView(label(tr("Чем помочь?","How can I help?"),if(compact)26f else 31f,face=headingFace(answerFont())).apply{
+                welcome.addView(label(tr("Чем помочь?","How can I help?"),if(compact)26f else 32f,face=headingFace()).apply{
                     letterSpacing=-.025f;accessibilityHeadingCompat()
                     setLineSpacing(0f,1.04f)
                 },ww())
-                space(welcome,6)
-                welcome.addView(label(if(connected)tr("Напиши сообщение или начни с файла.","Write a message or start with a file.")
-                    else tr("Попробуй расчёт или подключи модель.","Try a calculation or connect a model."),15f,colors.muted),ww())
-                space(welcome,16)
+                space(welcome,if(compact)14 else 22)
                 if(connected){
                     welcome.addView(startRow("file",tr("Прикрепить файл","Attach a file")){pickAttachment()},ww())
-                    line(welcome)
+                    space(welcome,8)
+                    welcome.addView(startRow("new",tr("Составить отчёт","Draft a report")){
+                        suggestDraft(chat.id,tr("Подготовь отчёт в Word по моим материалам. Выдели основные выводы и добавь таблицу с результатами.",
+                            "Create a Word report from my materials. Include the key findings and a table of results."))
+                    },ww())
+                    space(welcome,8)
                     welcome.addView(startRow("chat",tr("Разобрать тему","Explore a topic")){
                         suggestDraft(chat.id,tr("Объясни на примере, чем отличаются митоз и мейоз.","Use an example to explain how mitosis and meiosis differ."))
                     },ww())
                 }else{
-                    welcome.addView(startRow("plus",tr("Пример расчёта","Try an example")){
+                    welcome.addView(label(tr("Для работы с документами подключи модель. Расчёты доступны уже сейчас.",
+                        "Connect a model to work with documents. Calculations are available now."),15f,colors.muted),ww())
+                    space(welcome,16)
+                    welcome.addView(startRow("plus",tr("Пример расчёта","Try a calculation")){
                         suggestDraft(chat.id,"(1250 + 750) × 0.85")
                     },ww())
                 }
@@ -1902,8 +1909,8 @@ class MainActivity : Activity() {
         if(user) {
             val bubble=vbox().apply {
                 background=GradientDrawable().apply{
-                    setColor(if(darkMode)0xff25272a.toInt() else 0xffe9ebed.toInt())
-                    cornerRadii=floatArrayOf(dp(20).toFloat(),dp(20).toFloat(),dp(20).toFloat(),dp(20).toFloat(),dp(6).toFloat(),dp(6).toFloat(),dp(20).toFloat(),dp(20).toFloat())
+                    setColor(SparkDesignTokens.palette(darkMode).user)
+                    cornerRadius=dp(21).toFloat()
                 }
                 setPadding(dp(15),dp(11),dp(15),dp(11))
             }
@@ -2083,30 +2090,52 @@ class MainActivity : Activity() {
 
     /** Durable verified artifact metadata is a real file attachment, not raw model JSON.
      * Actual bytes are regenerated/verified only when the user explicitly saves a file. */
-    private fun addChatArtifact(parent:LinearLayout,chatId:String,messageId:String,artifact:ChatArtifactDescriptor){
-        val format=ArtifactFormat.entries.firstOrNull{it.extension==artifact.format} ?:return
+    private fun fileBadge(extension:String):TextView {
+        val style=FilePresentation.badge(extension,darkMode)
+        return label(style.text,12f,style.ink,medium()).apply{
+            background=card(style.fill,12);gravity=Gravity.CENTER
+            setSingleLine();setPadding(dp(3),0,dp(3),0)
+            setAutoSizeTextTypeUniformWithConfiguration(9,12,1,android.util.TypedValue.COMPLEX_UNIT_DIP)
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+    }
+
+    private fun fileSizeText(bytes:Long)=FilePresentation.size(bytes,SparkLocale.isEnglish(this))
+
+    private fun resultFile(parent:LinearLayout,name:String,format:ArtifactFormat,bytes:Long,
+                           preview:()->Unit,save:()->Unit){
+        val edit=WorkDocumentText.document(format)
+        val action=if(edit)tr("Редактировать","Edit") else tr("Открыть","Open")
+        val size=fileSizeText(bytes)
+        val meta=listOf(size,action).filter{it.isNotBlank()}.joinToString("  ·  ")
         val cardRow=row().apply{
-            minimumHeight=dp(64);setPadding(dp(10),dp(8),dp(4),dp(8));background=card(colors.surface,17,colors.line)
+            setPaddingRelative(dp(6),dp(6),dp(4),dp(6))
+            background=card(colors.surface,19,colors.line)
         }
         val open=row().apply{
-            minimumHeight=dp(48);background=tap();isFocusable=true
-            contentDescription=(if(WorkDocumentText.document(format))"Доработать документ " else "Просмотреть файл ")+artifact.name
-            setOnClickListener{
-                previewChatArtifact(chatId,messageId,artifact,format)
-            }
+            minimumHeight=dp(56);background=tap(radius=14);isFocusable=true
+            setPaddingRelative(dp(5),dp(4),dp(2),dp(4))
+            contentDescription=listOf(action,name,format.label,size).filter{it.isNotBlank()}.joinToString(", ")
+            setOnClickListener{preview()}
         }
-        open.addView(decorative("note").apply{background=card(colors.soft,10)},lp(dp(38),dp(40)));hspace(open,10)
-        val details=vbox()
-        details.addView(label(artifact.name,15f,face=medium()).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END},ww())
-        space(details,2)
-        val size=if(artifact.sizeBytes<1024) "${artifact.sizeBytes} Б" else
-            String.format(java.util.Locale.getDefault(),"%.1f КБ",artifact.sizeBytes/1024.0)
-        details.addView(label(format.label+" · "+size+if(WorkDocumentText.document(format))" · Доработать" else "",12f,colors.muted),ww())
+        open.addView(fileBadge(format.extension),lp(dp(48),dp(44)));hspace(open,11)
+        val details=vbox().apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS}
+        details.addView(label(name,16f,face=medium()).apply{
+            maxLines=2;ellipsize=TextUtils.TruncateAt.END;setLineSpacing(0f,1.08f)
+        },ww())
+        space(details,4)
+        details.addView(label(meta,13f,colors.muted),ww())
         open.addView(details,lp(0,-2,1f));cardRow.addView(open,lp(0,-2,1f))
-        cardRow.addView(icon("download",tr("Сохранить файл ","Save file ")+artifact.name,tint=colors.muted){
-            saveChatArtifact(chatId,messageId,artifact,format)
-        },lp(dp(48),dp(48)))
-        parent.addView(cardRow,ww());space(parent,4)
+        cardRow.addView(icon("download",tr("Сохранить файл ","Save file ")+name,
+            fill=colors.soft,drawInsetCircle=true,tint=colors.ink,action=save),lp(dp(48),dp(48)))
+        space(parent,6);parent.addView(cardRow,ww());space(parent,4)
+    }
+
+    private fun addChatArtifact(parent:LinearLayout,chatId:String,messageId:String,artifact:ChatArtifactDescriptor){
+        val format=ArtifactFormat.entries.firstOrNull{it.extension==artifact.format} ?:return
+        resultFile(parent,artifact.name,format,artifact.sizeBytes,
+            {previewChatArtifact(chatId,messageId,artifact,format)},
+            {saveChatArtifact(chatId,messageId,artifact,format)})
     }
 
     /** Preview the validated immutable file source as plain text, never executable
@@ -2399,12 +2428,16 @@ class MainActivity : Activity() {
     }
     private fun documentChip(attachment:ChatAttachment):LinearLayout =
         row().apply{
-            minimumHeight=dp(48);background=tap(colors.surface,15);setPadding(dp(4),0,dp(9),0)
-            isFocusable=true;contentDescription="Документ: "+attachment.name
+            minimumHeight=dp(54);background=tap(colors.surface,15)
+            setPaddingRelative(dp(6),dp(6),dp(12),dp(6))
+            isFocusable=true;contentDescription=tr("Открыть документ ","Open document ")+attachment.name
             setOnClickListener{previewAttachment(attachment,false)}
-            addView(decorative("note"),lp(dp(32),dp(40)))
-            addView(label(attachment.name,13f,colors.muted,medium()).apply{
-                maxLines=2;ellipsize=TextUtils.TruncateAt.END;maxWidth=(resources.displayMetrics.widthPixels*0.62).toInt()
+            addView(fileBadge(attachment.name.substringAfterLast('.', "")),lp(dp(46),dp(40)))
+            hspace(this,9)
+            addView(label(attachment.name,14f,colors.ink,medium()).apply{
+                maxLines=2;ellipsize=TextUtils.TruncateAt.END
+                maxWidth=(resources.displayMetrics.widthPixels*0.49).toInt()
+                importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
             },lp(-2,-2))
         }
     private fun shareText(text:String) {
@@ -4959,32 +4992,43 @@ class MainActivity : Activity() {
         // is open. Preview/remove are still separate full-size touch targets.
         val sc=android.widget.HorizontalScrollView(this).apply{
             isHorizontalScrollBarEnabled=false;overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            contentDescription="Вложения к сообщению: "+files.size
+            contentDescription=tr("Вложений ","Attachments ")+files.size
         }
         val chips=row()
         files.forEachIndexed { index,attachment ->
             if(index>0)hspace(chips,6)
-            val pill=row().apply{minimumHeight=dp(48);background=card(colors.surface,15);setPadding(dp(9),0,0,0)}
-            val info=vbox().apply{
-                gravity=Gravity.CENTER_VERTICAL;minimumHeight=dp(48);background=tap()
-                contentDescription="Предпросмотр вложения "+attachment.name
+            val photo=attachment.imagePath.isNotEmpty()
+            val meta=when{
+                photo&&modelInfo()?.supportsImages!=true->tr("Поддержка фото не подтверждена","Image support unconfirmed")
+                photo->tr("Фото","Photo")
+                attachment.truncated&&attachment.originalPath.isNotEmpty()->tr("Оригинал с превью","Original with preview")
+                attachment.truncated->tr("Только часть текста","Partial text only")
+                else->fileSizeText(attachment.sizeBytes).ifBlank{tr("Текст","Text")}
+            }
+            val pill=row().apply{
+                background=card(colors.soft,16);setPaddingRelative(dp(5),dp(3),0,dp(3))
+            }
+            val info=row().apply{
+                minimumHeight=dp(48);background=tap()
+                contentDescription=tr("Просмотреть ","Preview ")+attachment.name+", "+meta
                 isFocusable=true;setOnClickListener{previewAttachment(attachment,false)}
             }
-            info.addView(label(attachment.name,13f,colors.ink,medium()).apply{
-                maxLines=1;ellipsize=TextUtils.TruncateAt.END;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            },ww())
-            val meta=when{
-                attachment.imagePath.isNotEmpty()&&modelInfo()?.supportsImages!=true->"Фото · поддержка не подтверждена"
-                attachment.imagePath.isNotEmpty()->"Фото"
-                attachment.truncated&&attachment.originalPath.isNotEmpty()->tr("Оригинал · предпросмотр","Original · preview")
-                attachment.truncated->tr("Только часть текста","Partial text only")
-                else->tr("Текст · ","Text · ")+attachment.text.length
+            if(!photo){
+                info.addView(fileBadge(attachment.name.substringAfterLast('.', "")),lp(dp(43),dp(38)))
+                hspace(info,8)
             }
-            info.addView(label(meta,11f,colors.muted).apply{
-                maxLines=1;ellipsize=TextUtils.TruncateAt.END
+            val copy=vbox().apply{
+                importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                setPaddingRelative(if(photo)dp(7) else 0,dp(4),0,dp(4))
+            }
+            copy.addView(label(attachment.name,14f,colors.ink,medium()).apply{
+                setSingleLine();ellipsize=TextUtils.TruncateAt.MIDDLE
             },ww())
-            pill.addView(info,lp(dp(157),dp(48)))
-            pill.addView(icon("close","Убрать "+attachment.name){
+            space(copy,2)
+            copy.addView(label(meta,12f,colors.muted).apply{setLineSpacing(0f,1f)},ww())
+            info.addView(copy,lp(dp((resources.configuration.screenWidthDp-168).coerceIn(118,194)),-2))
+            pill.addView(info,lp(-2,-2))
+            pill.addView(icon("close",tr("Убрать ","Remove ")+attachment.name){
                 val c=active ?: return@icon
                 if(page!="chat"||c.id!=thread.id||inFlight(c.id))return@icon
                 if(c.draftAttachments.none{it.id==attachment.id})return@icon
@@ -4995,7 +5039,7 @@ class MainActivity : Activity() {
                     updated
                 }){renderFiles();updateSend();showContext()}
             },lp(dp(48),dp(48)))
-            chips.addView(pill,lp(-2,dp(48)))
+            chips.addView(pill,lp(-2,-2))
         }
         sc.addView(chips,ViewGroup.LayoutParams(-2,-2))
         strip.addView(sc,ww())
