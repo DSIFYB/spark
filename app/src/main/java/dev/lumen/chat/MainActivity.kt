@@ -58,8 +58,8 @@ class MainActivity : Activity() {
     private var imageSettings=SparkImageSettings()
     private var imageSettingsUnreadable=false
     private var imageSettingsSaving=false
-    private data class ImageExport(val owner:String,val messageId:String,val imageId:String,val hash:String)
-    private var pendingImageExport:ImageExport?=null
+    private val generatedImageThumbs=lazy(LazyThreadSafetyMode.NONE){SparkGeneratedImageThumbs(applicationContext)}
+    private var pendingImageExport:SparkImageTarget?=null
     private lateinit var importer:AttachmentImporter
     private lateinit var settings:ChatSettings
     private var key = ""
@@ -396,8 +396,7 @@ class MainActivity : Activity() {
             ?:initialRoute.takeIf{restoredPage=="loading"})
         pendingProjectImportId=savedInstanceState?.getString("pending_project_import")?.takeIf(::validLocalId)
         pendingChatImportId=savedInstanceState?.getString("pending_chat_import")?.takeIf(::validLocalId)
-        savedInstanceState?.getStringArray("image_export")?.takeIf{it.size==4&&it.take(3).all(::validLocalId)&&
-            it[3].matches(Regex("[0-9a-f]{64}"))}?.let{pendingImageExport=ImageExport(it[0],it[1],it[2],it[3])}
+        pendingImageExport=SparkImageTarget.parse(savedInstanceState?.getStringArray("image_export"))
         val workExport=savedInstanceState?.getStringArray("unified_artifact_export")
         if(workExport?.size==3&&workExport.all(::validLocalId))pendingUnifiedArtifact=UnifiedExport(workExport[0],workExport[1],workExport[2],savedInstanceState?.getBoolean("unified_export_original")==true)
         val exportChat=savedInstanceState?.getString("artifact_export_chat")?.takeIf(::validLocalId)
@@ -545,7 +544,7 @@ class MainActivity : Activity() {
         (if(workController==null)pendingWorkHostState else workState)?.let{outState.putBundle("spark_work_state",it)}
         pendingProjectImportId?.let{outState.putString("pending_project_import",it)}
         pendingChatImportId?.let{outState.putString("pending_chat_import",it)}
-        pendingImageExport?.let{outState.putStringArray("image_export",arrayOf(it.owner,it.messageId,it.imageId,it.hash))}
+        pendingImageExport?.let{outState.putStringArray("image_export",it.values())}
         pendingUnifiedArtifact?.let{
             outState.putStringArray("unified_artifact_export",arrayOf(it.owner,it.task,it.file))
             outState.putBoolean("unified_export_original",it.original)
@@ -613,6 +612,7 @@ class MainActivity : Activity() {
         inlineWidgets.clear();conversationViewport.clear()
         // These executors only hold UI-owned reads/settings. Service has its own worker.
         net.shutdownNow()
+        if(generatedImageThumbs.isInitialized())generatedImageThumbs.value.close()
         pendingReviews.values.forEach{file->if(file.hasLocalBlob()&&::importer.isInitialized)
             disk.execute{runCatching{importer.removeImage(file)}}}
         pendingReviews.clear()
@@ -2000,7 +2000,7 @@ class MainActivity : Activity() {
                     if(pendingAlarmReceiptAnimation==msg.id)pendingAlarmReceiptAnimation=null
                     parent.addView(SparkAlarmReceiptCard(this,alarm,darkMode,!motionOn(),SparkLocale.isEnglish(this),animate),ww())
                 }
-                image!=null->active?.id?.let{chatId->addGeneratedImage(parent,chatId,msg.id,image)}
+                image!=null->active?.id?.let{chatId->addGeneratedImage(parent,available,chatId,msg.id,image)}
                 generated.isNotEmpty()->active?.id?.let{chatId->generated.forEach{addChatArtifact(parent,chatId,msg.id,it)}}
                 weather!=null->{
                     // A real combined schedule + current forecast has two independent receipts.
@@ -2409,106 +2409,67 @@ class MainActivity : Activity() {
     private val thumbnails=object:android.util.LruCache<String,android.graphics.Bitmap>(5*1024*1024){
         override fun sizeOf(key:String,value:android.graphics.Bitmap)=value.allocationByteCount
     }
-    private fun addGeneratedImage(parent:LinearLayout,owner:String,messageId:String,receipt:GeneratedChatImage){
-        val width=(resources.displayMetrics.widthPixels-dp(72)).coerceIn(dp(128),dp(480))
-        val height=(width.toFloat()*receipt.height/receipt.width).toInt().coerceIn(dp(96),dp(360))
+    private fun addGeneratedImage(parent:LinearLayout,available:Int,owner:String,messageId:String,receipt:GeneratedChatImage){
+        val target=SparkImageTarget.of(owner,messageId,receipt)?:return
+        val maxWidth=minOf(available.coerceAtLeast(1),dp(480))
+        val area=SparkImagePresentation.fit(receipt.width,receipt.height,maxWidth,dp(360))
+        // The picture itself always fits without clipping or stretching. An
+        // unusually thin PNG keeps an independent reachable controls row.
+        val panelWidth=maxOf(area.width,dp(144)).coerceAtMost(maxWidth)
         val panel=vbox().apply{background=card(colors.surface,18);clipToOutline=true}
-        val image=android.widget.ImageView(this).apply{
+        val size=label("PNG · ${receipt.width} × ${receipt.height}",12f,colors.muted,medium()).apply{
+            gravity=Gravity.CENTER_VERTICAL;maxLines=2;ellipsize=TextUtils.TruncateAt.END
+        }
+        fun open(){
+            if(!currentGeneratedImage(target,receipt))return
+            hideIme()
+            try{SparkImageViewerActivity.launch(this,target,motionOn())}
+            catch(_:Exception){toast(tr("Не удалось открыть изображение","Could not open image"))}
+        }
+        val image=SparkGeneratedImageThumb(this,receipt,area.longEdge,generatedImageThumbs.value){
+            size.text=tr("Изображение недоступно","Image unavailable")
+        }.apply{
             scaleType=android.widget.ImageView.ScaleType.FIT_CENTER
             isFocusable=true
-            contentDescription=tr("Открыть созданное изображение","Open generated image")
-            setOnClickListener{previewGeneratedImage(owner,messageId,receipt)}
+            contentDescription=tr("Открыть на весь экран","Open image fullscreen")
+            setOnClickListener{open()}
         }
-        panel.addView(image,lp(-1,height))
-        val footer=row().apply{setPaddingRelative(dp(12),0,dp(3),0)}
-        val size=label("PNG · ${receipt.width} × ${receipt.height}",12f,colors.muted,medium()).apply{gravity=Gravity.CENTER_VERTICAL}
-        footer.addView(size,lp(0,dp(48),1f))
-        footer.addView(icon("download",tr("Сохранить изображение","Save image"),tint=colors.muted){
-            beginGeneratedImageExport(owner,messageId,receipt)
+        panel.addView(image,lp(area.width,area.height).apply{gravity=Gravity.CENTER_HORIZONTAL})
+        val footer=row().apply{setPaddingRelative(dp(8),0,0,0);gravity=Gravity.CENTER_VERTICAL}
+        size.apply{
+            isFocusable=true
+            minHeight=dp(48)
+            setOnClickListener{open()}
+        }
+        footer.addView(size,lp(0,-2,1f))
+        footer.addView(icon("download",tr("Сохранить PNG","Save PNG"),tint=colors.muted){
+            beginGeneratedImageExport(target,receipt)
         },lp(dp(48),dp(48)))
         panel.addView(footer,ww())
-        parent.addView(panel,ww())
-        loadGeneratedBitmap(receipt,maxOf(width,height),image){
-            size.text=tr("Изображение недоступно","Image unavailable")
-        }
+        parent.addView(panel,lp(panelWidth,-2))
     }
 
-    private fun loadGeneratedBitmap(receipt:GeneratedChatImage,target:Int,view:android.widget.ImageView,onFailure:()->Unit){
-        // Verify current bytes, then sample the decode. The export path uses
-        // the full verified original and never the cached bitmap.
-        val cacheKey=receipt.id+":"+receipt.sha256+":"+target
-        val cached=thumbnails.get(cacheKey)
-        if(cached!=null){view.setImageBitmap(cached);return}
-        disk.execute{
-            val bitmap=runCatching{
-                val bytes=GeneratedImageStore(applicationContext).load(receipt)
-                val longer=maxOf(receipt.width,receipt.height)
-                val options=android.graphics.BitmapFactory.Options()
-                var sample=1
-                while(longer/sample>2*target)sample*=2
-                options.inSampleSize=sample
-                android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)
-            }.getOrNull()
-            main{
-                if(bitmap!=null){
-                    thumbnails.put(cacheKey,bitmap)
-                    if(!isFinishing&&!isDestroyed)view.setImageBitmap(bitmap)
-                }else if(!isFinishing&&!isDestroyed)onFailure()
-            }
-        }
-    }
+    private fun currentGeneratedImage(target:SparkImageTarget,receipt:GeneratedChatImage):Boolean =
+        target.receipt(active?.takeIf{it.id==target.owner}?.let(::displayedChat))==receipt
 
-    private fun currentGeneratedImage(owner:String,messageId:String,receipt:GeneratedChatImage):Boolean =
-        active?.takeIf{it.id==owner}?.let(::displayedChat)?.messages?.any{
-            it.id==messageId&&it.role=="assistant"&&validatedGeneratedImage(it.generatedImage)==receipt
-        }==true
-
-    private fun previewGeneratedImage(owner:String,messageId:String,receipt:GeneratedChatImage){
-        if(!currentGeneratedImage(owner,messageId,receipt))return
-        val body=vbox()
-        val image=android.widget.ImageView(this).apply{
-            scaleType=android.widget.ImageView.ScaleType.FIT_CENTER
-            contentDescription=tr("Созданное изображение","Generated image")
-        }
-        body.addView(image,lp(-1,(resources.displayMetrics.heightPixels*.58f).toInt()))
-        val status=label("${receipt.width} × ${receipt.height} · PNG",12f,colors.muted).apply{gravity=Gravity.CENTER}
-        body.addView(status,ww())
-        dialog().setTitle(tr("Изображение","Image")).setView(body)
-            .setNegativeButton(tr("Закрыть","Close"),null)
-            .setPositiveButton(tr("Сохранить","Save")){_,_->beginGeneratedImageExport(owner,messageId,receipt)}.show()
-        loadGeneratedBitmap(receipt,resources.displayMetrics.widthPixels.coerceAtLeast(300),image){
-            status.text=tr("Изображение недоступно","Image unavailable")
-        }
-    }
-
-    private fun beginGeneratedImageExport(owner:String,messageId:String,receipt:GeneratedChatImage){
+    private fun beginGeneratedImageExport(target:SparkImageTarget,receipt:GeneratedChatImage){
         if(pendingImageExport!=null||pendingUnifiedArtifact!=null||pendingArtifactExport!=null||
             pendingWidgetExport!=null||pendingOriginalExport!=null||widgetExportPreparing||originalExportPreparing)return
-        if(!currentGeneratedImage(owner,messageId,receipt))return
-        pendingImageExport=ImageExport(owner,messageId,receipt.id,receipt.sha256)
+        if(!currentGeneratedImage(target,receipt))return
+        pendingImageExport=target
         try{
-            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{
-                addCategory(Intent.CATEGORY_OPENABLE);type="image/png";putExtra(Intent.EXTRA_TITLE,"Spark-image.png")
-            },IMAGE_EXPORT_REQUEST)
+            startActivityForResult(SparkGeneratedImageActions.saveIntent(),IMAGE_EXPORT_REQUEST)
         }catch(_:Exception){
             pendingImageExport=null
             toast(tr("Не удалось открыть сохранение изображения","Could not open image export"))
         }
     }
 
-    private fun exportGeneratedImage(target:ImageExport,uri:android.net.Uri){
+    private fun exportGeneratedImage(target:SparkImageTarget,uri:android.net.Uri){
         if(uri.scheme!="content")return
         val app=applicationContext
         disk.execute{
-            val success=runCatching{
-                val msg=checkNotNull(ChatStore(app).getChat(target.owner)?.messages?.singleOrNull{
-                    it.id==target.messageId&&it.role=="assistant"
-                })
-                val receipt=checkNotNull(validatedGeneratedImage(msg.generatedImage)?.takeIf{it.id==target.imageId&&it.sha256==target.hash})
-                val bytes=GeneratedImageStore(app).load(receipt)
-                ExportStaging.writeVerifiedBytes(bytes,openDestination={app.contentResolver.openOutputStream(uri,"wt")},
-                    readDestination={app.contentResolver.openInputStream(uri)})
-            }.isSuccess
+            val success=runCatching{SparkGeneratedImageActions.save(app,target,uri)}.isSuccess
             main{toast(if(success)tr("Изображение сохранено","Image saved")else tr("Не удалось сохранить изображение","Could not save image"))}
         }
     }

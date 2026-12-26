@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.lumen.chat.preview" android:versionCode="61" android:versionName="3.6.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.lumen.chat.preview" android:versionCode="62" android:versionName="3.6.1">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
@@ -13,6 +13,8 @@
         <activity android:name="dev.lumen.chat.MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
+        <activity android:name="dev.lumen.chat.SparkImageViewerActivity" android:exported="false" android:theme="@style/SparkImageViewerTheme"/>
+        <provider android:name="dev.lumen.chat.SparkImageShareProvider" android:authorities="dev.lumen.chat.preview.image-share" android:exported="false" android:grantUriPermissions="true"/>
         <activity android:name="dev.lumen.chat.WorkspaceActivity" android:exported="false" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden"/>
         <activity android:name="dev.lumen.chat.DocumentEditorActivity" android:exported="false" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"/>
         <activity android:name="dev.lumen.chat.GeometryActivity" android:exported="false"/>

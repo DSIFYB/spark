@@ -740,9 +740,25 @@ internal object GenerationRunner {
             val explicitCalculator=!documentTurn.hasSelected&&!batchOutput&&!req.thread.temporary&&CalculatorModelPlan.shouldPlan(latestText)
             val nativeAvailable=backend.calculatorAvailable()
             val toolAllowed=ModelCalculatorTool.allowed(latestText)
-            val imageEnabled=imageBrief!=null&&imageSettings!=null&&backend.generateImage!=null&&req.modelDirectedTools&&
-                req.consumeDraft&&toolAllowed&&!documentTurn.localOnly&&!documentTurn.hasSelected&&artifactIntent==null&&
-                pageIntent==null&&selectedResearchMode==ResearchMode.OFF
+            val imageScope=imageSettings!=null&&backend.generateImage!=null&&req.modelDirectedTools&&req.consumeDraft&&
+                !req.thread.temporary&&current?.attachments?.isEmpty()==true&&toolAllowed&&!documentTurn.localOnly&&
+                !documentTurn.hasSelected&&artifactIntent==null&&pageIntent==null&&selectedResearchMode==ResearchMode.OFF
+            if(imageScope&&SparkImageIntent.sensitiveBrief(latestText))
+                throw PrepFailure("Удали из описания ключ или пароль. Запрос не отправлен.")
+            val imageEnabled=imageScope&&imageBrief!=null
+            if(imageScope&&SparkImageIntent.needsBrief(latestText)){
+                directTool=true
+                job.call.check()
+                stage="commit"
+                val userChat=commitUser()
+                collected.append(if(latestText.any{it in 'А'..'я'||it=='ё'||it=='Ё'})
+                    "Что нарисовать? Отправь, например: «Нарисуй пеликана на велосипеде, акварель»."
+                    else "What should I draw? Try: “Draw a pelican riding a bicycle, watercolor.”")
+                context="Уточнение изображения · без запроса к модели"
+                finalCompleted=true
+                ledger.publish(job,userChat,collected.toString(),context,true)
+                return
+            }
             val key=req.config.apiKey.trim()
             if(imageEnabled&&key.isNotBlank()&&latestText.contains(key))
                 throw PrepFailure("Описание для генерации содержит ключ. Запрос не отправлен.")

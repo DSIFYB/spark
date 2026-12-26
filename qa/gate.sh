@@ -24,7 +24,7 @@ CP="$BASE:$T/compiler/stdlib.jar:$T/api-test-json.jar:$T/sdk/android-35/android.
 for jar in vendor/*.jar; do CP+=":$PWD/$jar"; done
 QJS="${SPARK_QJS_HOST:-$R/qjs}"
 [[ -x "$QJS" ]] || bash "$L/host/build-quickjs-host.sh" "$QJS"
-sources=(qa/jvm/{ApiPhase302Checks,ApiDiagnostics210Checks,ChatQuotaChecks,ErrorBodyDeadlineChecks,AlarmRecovery300Checks,AgentAlarmChecks,WeatherCivilTime300Checks,ChatChromeSizingChecks,FilePresentationChecks,ToolSkillRepairChecks,ModelToolProtocol130Checks,ProviderSwitchChecks,ImageGeneration360Checks,ClimateRoute302Checks,LongDocs30}.kt
+sources=(qa/jvm/{ApiPhase302Checks,ApiDiagnostics210Checks,ChatQuotaChecks,ErrorBodyDeadlineChecks,AlarmRecovery300Checks,AgentAlarmChecks,WeatherCivilTime300Checks,ChatChromeSizingChecks,FilePresentationChecks,ToolSkillRepairChecks,ModelToolProtocol130Checks,ProviderSwitchChecks,ImageGeneration360Checks,ImagePresentation361Checks,ClimateRoute302Checks,LongDocs30}.kt
  "$L/visual/VisualWrap.kt" qa/jvm/android/{Context,Cursor,Uri,AtomicFile}.kt "$L"/host/{HostXml,SmokeAdapters,HostSmokeSelfTest,LongReadback}.kt "$L/stress/HostSystemClock.kt"
  "$G/gate_code/diagnostic/CodingGateDiagnostic.kt" "$G/gate_tools/page_v3/GateToolsRunner.kt" "$G/gate_tools/page_v5/GateOracle.kt"
  "$G/gate_tools/page_v5/Replay.kt" "$G/gate_tools/page_v4/Replay.kt" "$G/gate_visual/GateVisualRunner.kt"
@@ -40,7 +40,7 @@ sha256sum "$BASE" "$R/tests.jar" "$QJS" "${sources[@]}" "$G"/gate_visual/*.py "$
 head -1 "$R/frozen.sha256"
 run(){ local cls=$1; shift; java -Xmx384m -Dspark.qa.root="$R" -cp "$CP" "dev.lumen.chat.${cls}Kt" "$@"; }
 [[ "$mode" != --compile-only ]] || exit 0
-for test in ApiPhase302Checks ApiDiagnostics210Checks ChatQuotaChecks ErrorBodyDeadlineChecks AlarmRecovery300Checks AgentAlarmChecks WeatherCivilTime300Checks ChatChromeSizingChecks FilePresentationChecks ToolSkillRepairChecks ModelToolProtocol130Checks ProviderSwitchChecks ImageGeneration360Checks ClimateRoute302Checks; do run "$test"; done
+for test in ApiPhase302Checks ApiDiagnostics210Checks ChatQuotaChecks ErrorBodyDeadlineChecks AlarmRecovery300Checks AgentAlarmChecks WeatherCivilTime300Checks ChatChromeSizingChecks FilePresentationChecks ToolSkillRepairChecks ModelToolProtocol130Checks ProviderSwitchChecks ImageGeneration360Checks ImagePresentation361Checks ClimateRoute302Checks; do run "$test"; done
 run HostSmokeSelfTest "$QJS"
 run LongDocs30 "$R/document" candidate
 run LongReadback "$R/document/long-science.docx"

@@ -16,7 +16,7 @@ internal object SparkToolSkills {
     const val PAGE = "Use only the exact page_id from this turn's search; no URL, guessed ID or JavaScript. Read when excerpts lack evidence."
     const val WORKSPACE = "No arguments. Build/edit/run only the requested project/files in this chat; for chat-only code explain without this tool. Verify actual output."
     const val ACTION = "Use only the exact currently authorized action, no extra parameters. Claim success only from the actual receipt."
-    const val IMAGE = "When user explicitly requests a new raster image, call once, without arguments or prose. Spark sends only the current visual brief to its image provider and shows a verified result. Do not invent a URL or success; do not use for SVG, charts, interactive content or editing."
+    const val IMAGE = "For an explicit new raster image (photo, artwork, illustration), call once with no arguments, prose or Markdown. Spark sends the current visual brief, preserving its scene, style and constraints. Never substitute SVG, charts, interactive code or edits; never invent a result."
     const val REPAIR = "Previous calculator arguments were rejected; no calculation ran. Send exactly one calculator call with expressions as an array of quoted complete arithmetic strings, e.g. [\"(80*25)/100\"]. Rebuild from the current user request; preserve arithmetic, not the rejected frame. No other tool or prose."
 }
 

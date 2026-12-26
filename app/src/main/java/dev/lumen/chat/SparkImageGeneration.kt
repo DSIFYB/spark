@@ -38,19 +38,66 @@ internal class SparkImageConnection(val model:SparkImageModel,val apiKey:String)
  * tools, quoted examples, files, or model-rewritten descriptions. */
 internal object SparkImageIntent {
     const val MAX_PROMPT_CHARS=1600
-    private val action=Regex("""(?iu)^(?:(?:пожалуйста\s*[,]?\s*|please\s+))?(?:(?:можешь|можете|can\s+you|could\s+you)\s+(?:(?:мне|пожалуйста)\s+)?)?(?:(?:нарис(?:уй(?:те)?|овать)|изобраз(?:и(?:те)?|ить)|draw|illustrate)(?![\p{L}\p{M}\p{N}_])|(?:создай(?:те)?|создать|сгенерируй(?:те)?|сгенерировать|сделай(?:те)?|сделать|generate|create|make)\s+(?:(?:мне|a|an|the|одн[оуе]|нов\p{L}*)\s+)?(?:изображени\p{L}*|картинк\p{L}*|иллюстраци\p{L}*|фото(?:графи\p{L}*)?|арт\p{L}*|image|picture|illustration|photo(?:graph)?|artwork)(?![\p{L}\p{M}\p{N}_]))[ \t,:—-]+""")
+    private const val DRAW="""(?:нарис(?:уй(?:те)?|овать)|изобраз(?:и(?:те)?|ить)|draw|illustrate)"""
+    private const val CREATE="""(?:создай(?:те)?|создать|сгенерируй(?:те)?|сгенерировать|сделай(?:те)?|сделать|generate|create|make)"""
+    private const val IMAGE="""(?:изображени\p{L}*|картинк\p{L}*|иллюстраци\p{L}*|фото(?:графи\p{L}*)?|арт\p{L}*|image|picture|illustration|photo(?:graph)?|artwork)"""
+    private const val POLITE="""(?:пожалуйста|please)"""
+    private const val PREFIX="""(?:(?:пожалуйста\s*[,]?\s*|please\s+))?(?:(?:можешь|можете|can\s+you|could\s+you)\s+(?:(?:мне|пожалуйста)\s+)?)?"""
+    private const val QUALIFIER="""(?:[ \t,]+(?:мне|me|a|an|the|new|одн[оуе]|нов\p{L}*|пожалуйста|please)){0,4}"""
+    private val action=Regex("""(?iu)^$PREFIX(?:$DRAW|$CREATE$QUALIFIER[ \t,]+($IMAGE))(?![\p{L}\p{M}\p{N}_])[ \t,:—-]+""")
+    private val bare=Regex("""(?iu)^$PREFIX(?:$DRAW(?:$QUALIFIER[ \t,]+$IMAGE)?|$CREATE$QUALIFIER[ \t,]+$IMAGE)(?:[ \t,]+$POLITE)?[ \t:,.!?…]*$""")
+    private val visualPrefix=Regex("""(?iu)^(?:of\s+|(?:(?:a|an|the)\s+)?($IMAGE)\s+of\s+|($IMAGE)[ \t]*:[ \t]*)""")
+    private val implicit=Regex("""(?iu)^(?:это|его|её|ещё|еще|то же|такое же|такой же|it|this|that|another one|the same one)[ \t.!?…]*$""")
+    private val politePrefix=Regex("""(?iu)^$POLITE(?![\p{L}\p{M}\p{N}_])[ \t,]+""")
     private val nonRaster=Regex("""(?iu)(?<![\p{L}\p{M}\p{N}_])(?:svg|html|js|javascript|tikz|latex|markdown|интерактив\p{L}*|окружност\p{L}*|радиус\p{L}*|касательн\p{L}*|секуще\p{L}*|геометрическ\p{L}*|radius|tangent|secant|coordinate\s+plane|график\p{L}*|диаграмм\p{L}*|схем\p{L}*|черт[её]ж\p{L}*|таблиц\p{L}*|код|source\s+code|chart|plot|diagram|interactive|mermaid|blueprint)(?![\p{L}\p{M}\p{N}_])""")
-    private val unsafe=Regex("""(?iu)(?:https?://|data:|file:|content:|\[\[SPARK_|\x60{3}|(?:tc_live_|sk-)[\w-]+|(?:api[ -]?key|ключ\s+api|секретн\p{L}*\s+ключ|парол[ьяе]|password|bearer)(?![\p{L}\p{M}\p{N}_])|(?:по|на основе)\s+(?:прикрепл[её]нн|приложенн|загруженн|предыдущ|нашему\s+чат|истори|моим\s+файл|вложени)|(?:using|based\s+on|from)\s+(?:the\s+)?(?:attached|uploaded|previous\s+message|chat\s+history|my\s+files?))""")
-    private val combined=Regex("""(?iu)(?:[;\n]|[.!]\s+|\s)(?:затем|потом|и\s+(?:напиши|объясни|посчитай|найди|создай|сгенерируй)|then|and\s+(?:write|explain|calculate|search|generate|create))\s+""")
+    private val sensitive=Regex("""(?iu)(?:tc_live_|sk-)[\w-]+|(?<![\p{L}\p{M}\p{N}_])(?:api[ -]?(?:key|ключ\p{L}*)|ключ\p{L}*\s+api|секретн\p{L}*\s+ключ\p{L}*|парол(?:ь|я|ю|ем|е|и|ей|ям|ями|ях)|password|bearer)(?![\p{L}\p{M}\p{N}_])""")
+    private val unsafe=Regex("""(?iu)(?:https?://|data:|file:|content:|\[\[SPARK_|\x60{3}|(?:по|на основе)\s+(?:прикрепл[её]нн|приложенн|загруженн|предыдущ|нашему\s+чат|истори|моим\s+файл|вложени)|(?:using|based\s+on|from)\s+(?:the\s+)?(?:attached|uploaded|previous\s+message|chat\s+history|my\s+files?))""")
+    private val combined=Regex("""(?iu)(?:[;\n]|[.!]\s+|\s)(?:затем|потом|и\s+(?:напиши|объясни|посчитай|найди|создай|сгенерируй|нарисуй)|then|and\s+(?:write|explain|calculate|search|generate|create|draw))\s+""")
     private val deny=Regex("""(?iu)(?<![\p{L}\p{M}\p{N}_])(?:не\s+(?:генерируй|создавай|рисуй|используй)|(?:do\s+not|don['’]t)\s+(?:generate|create|draw|use)|without\s+(?:tools|image\s+generation)|без\s+инструмент\p{L}*|(?:как|how\s+to)\s+(?:сгенерировать|создать|нарисовать|generate|create|draw))(?![\p{L}\p{M}\p{N}_])""")
 
+    private fun scoped(raw:String):Boolean=
+        raw.length in 4..MAX_PROMPT_CHARS&&raw.none{(it.isISOControl()&&it !in "\r\n\t")||
+            Character.getType(it)==Character.FORMAT.toInt()}&&
+            !deny.containsMatchIn(raw)&&!sensitive.containsMatchIn(raw)&&!unsafe.containsMatchIn(raw)&&
+        !nonRaster.containsMatchIn(raw)&&!combined.containsMatchIn(raw)
+
+    /** An explicit raster command containing observed credential language is
+     * rejected locally, not silently redirected to the chat provider. */
+    fun sensitiveBrief(text:String):Boolean {
+        val raw=text.trim()
+        return raw.length in 4..MAX_PROMPT_CHARS&&action.containsMatchIn(raw)&&
+            !nonRaster.containsMatchIn(raw)&&sensitive.containsMatchIn(raw)
+    }
+    private fun detail(raw:String,match:MatchResult)=raw.substring(match.range.last+1).trim().replaceFirst(politePrefix,"")
+    fun needsBrief(text:String):Boolean {
+        val raw=text.trim()
+        if(raw.length !in 4..MAX_PROMPT_CHARS)return false
+        if(bare.matches(raw))return scoped(raw)
+        val match=action.find(raw)?:return false
+        return implicit.matches(detail(raw,match).replaceFirst(visualPrefix,"").trim())&&scoped(raw)
+    }
     fun brief(text:String):String? {
         val raw=text.trim()
-        if(raw.length !in 5..MAX_PROMPT_CHARS||raw.any{(it.isISOControl()&&it !in "\r\n\t")||
-                    Character.getType(it)==Character.FORMAT.toInt()}||
-            deny.containsMatchIn(raw)||unsafe.containsMatchIn(raw)||nonRaster.containsMatchIn(raw)||combined.containsMatchIn(raw))return null
+        if(raw.length !in 5..MAX_PROMPT_CHARS)return null
+        // Ordinary messages do not scan for the more expensive raster guards.
         val match=action.find(raw)?:return null
-        return raw.substring(match.range.last+1).trim().takeIf{it.length>=2&&it.any{c->c.isLetterOrDigit()}}
+        if(bare.matches(raw)||!scoped(raw))return null
+        val detail=detail(raw,match)
+        val prefix=visualPrefix.find(detail)
+        val plain=detail.replaceFirst(visualPrefix,"").trim()
+        if(plain.length<2||plain.none{it.isLetterOrDigit()}||implicit.matches(plain))return null
+        // Preserve the explicitly requested rendering medium, not an
+        // app-authored aesthetic or model-provided additions.
+        val medium=(match.groups[1]?.value?:prefix?.groups?.get(1)?.value?:prefix?.groups?.get(2)?.value).orEmpty().lowercase(java.util.Locale.ROOT)
+        val label=when{
+            medium.startsWith("photo")->"Photo: "
+            medium.startsWith("фото")->"Фото: "
+            medium=="illustration"->"Illustration: "
+            medium.startsWith("иллюстраци")->"Иллюстрация: "
+            medium=="artwork"->"Artwork: "
+            else->""
+        }
+        return (label+plain).takeIf{it.length<=MAX_PROMPT_CHARS}
     }
 }
 

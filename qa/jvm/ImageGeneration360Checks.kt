@@ -236,6 +236,17 @@ fun main(){
             check(result.paid==0&&result.snapshot.thread.messages.none{it.generatedImage!=null}&&
                 "Изображение создано" !in result.snapshot.text){"paid=${result.paid}, chat=${result.chat}, failure=${result.snapshot.failure}"}
         }
+        for(user in listOf("Нарисуй картинку","Can you draw an image?")){
+            val clarify=trial(user=user)
+            check(clarify.chat==0&&clarify.paid==0&&clarify.snapshot.failure==null&&
+                clarify.snapshot.thread.messages.last().text.let{it.startsWith("Что нарисовать?")||it.startsWith("What should I draw?")}&&
+                clarify.snapshot.thread.messages.none{it.generatedImage!=null})
+        }
+        println("PASS missing visual brief asks locally in Chat without model/tool calls or fictional receipt")
+        val secret=trial(user="Нарисуй картинку с паролем TEST-ONLY")
+        check(secret.chat==0&&secret.paid==0&&secret.snapshot.failure?.contains("Удали из описания")==true&&
+            secret.snapshot.thread.messages.none{it.generatedImage!=null})
+        println("PASS explicit raster credential text fails locally rather than reaching chat or image API")
         val stopped=trial(cancelAfterBlob=true)
         check(stopped.paid==1&&stopped.snapshot.stopped&&stopped.snapshot.thread.messages.none{it.generatedImage!=null})
         check(!File(blobs,checkNotNull(stopped.made).id).exists())
