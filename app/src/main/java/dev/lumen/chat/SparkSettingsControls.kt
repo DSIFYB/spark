@@ -196,9 +196,9 @@ internal object QuickReasoningPolicy {
 
 /** Reasoning is a short ordinal axis, not a continuous numeric setting.
  * The native SeekBar retains its touch, DPAD and accessibility range actions;
- * capsule centers coincide with the native seek positions. */
+ * tick centers coincide with the native seek positions. */
 internal object ReasoningStepGeometry {
-    const val TRACK_DP=14
+    const val TRACK_DP=6
     const val SELECTED_DP=24
     const val TOUCH_DP=52
     data class Axis(val centers:List<Float>,val cell:Float,val gap:Float,val inset:Int)
@@ -225,7 +225,7 @@ internal class ReasoningSelectionGuard {
 }
 
 internal class ReasoningStepBar(context:android.content.Context,private val accent:Int,
-                                private val inactive:Int):SeekBar(context){
+                                private val inactive:Int,private val surface:Int):SeekBar(context){
     private val stroke=Paint(Paint.ANTI_ALIAS_FLAG)
     private val density get()=resources.displayMetrics.density
     private fun px(dp:Int)=dp*density
@@ -249,21 +249,47 @@ internal class ReasoningStepBar(context:android.content.Context,private val acce
         if(paddingLeft!=axis.inset||paddingRight!=axis.inset)setPadding(axis.inset,0,axis.inset,0)
         super.onSizeChanged(w,h,oldw,oldh)
     }
+    private var ramp:android.graphics.LinearGradient?=null
+    private var rampWidth=-1
+    private var rampInset=-1
+
     override fun onDraw(canvas:Canvas){
         val axis=ReasoningStepGeometry.axis(width,density,max+1)
         if(axis.centers.isEmpty()||height<=0)return
-        val centerY=height*.5f
-        axis.centers.forEachIndexed{index,center->
-            val chosen=manualSelected&&index==progress
-            val trackHeight=minOf(height.toFloat(),px(if(chosen)ReasoningStepGeometry.SELECTED_DP else ReasoningStepGeometry.TRACK_DP))
-            val halfWidth=(axis.cell-axis.gap)*.5f
-            val radius=minOf(trackHeight*.5f,halfWidth)
-            stroke.color=if(chosen)accent else inactive
-            stroke.style=Paint.Style.FILL
-            canvas.drawRoundRect((center-halfWidth).coerceAtLeast(0f),centerY-trackHeight*.5f,
-                (center+halfWidth).coerceAtMost(width.toFloat()),centerY+trackHeight*.5f,
-                radius,radius,stroke)
+        val cy=height*.5f
+        val start=axis.centers.first()
+        val end=axis.centers.last()
+        if(end<=start)return
+        val x=axis.centers[progress.coerceIn(axis.centers.indices)]
+        val radius=minOf(px(ReasoningStepGeometry.SELECTED_DP)/2,axis.cell*.36f,cy*.65f,start)
+        val half=minOf(px(ReasoningStepGeometry.TRACK_DP)/2,radius*.35f)
+        if(rampWidth!=width||rampInset!=axis.inset){
+            rampWidth=width
+            rampInset=axis.inset
+            ramp=android.graphics.LinearGradient(start,cy,end,cy,
+                SettingsChrome.mix(accent,surface,.32f),accent,android.graphics.Shader.TileMode.CLAMP)
         }
+        stroke.color=SettingsChrome.mix(surface,inactive,.28f)
+        canvas.drawRoundRect(start-half,cy-half,end+half,cy+half,half,half,stroke)
+        if(manualSelected){
+            stroke.shader=ramp
+            canvas.drawRoundRect(start-half,cy-half,x+half,cy+half,half,half,stroke)
+            stroke.shader=null
+        }
+        axis.centers.forEachIndexed{index,center->
+            stroke.color=if(manualSelected&&index<progress)surface else inactive
+            canvas.drawCircle(center,cy,half*.74f,stroke)
+        }
+        // Auto has no ordinal position. Draw the thumb only for a real level.
+        if(!manualSelected)return
+        stroke.color=SettingsChrome.mix(surface,accent,if(isPressed||isFocused).24f else .12f)
+        canvas.drawCircle(x,cy,radius*1.38f,stroke)
+        stroke.color=accent
+        canvas.drawCircle(x,cy,radius,stroke)
+        stroke.color=surface
+        canvas.drawCircle(x,cy,radius*.68f,stroke)
+        stroke.color=accent
+        canvas.drawCircle(x,cy,radius*.33f,stroke)
     }
 }
 
@@ -419,8 +445,8 @@ internal object SparkSettingsControls {
             setPadding(dp(13),0,dp(13),0)
             minimumHeight=dp(SettingsLayout.TAP_DP);isFocusable=true
         }
-        fun reasoningSlider(maximum:Int,position:Int,label:String)=ReasoningStepBar(activity,accent,
-            SettingsChrome.mix(bg,ink,.48f)).apply{
+        fun reasoningSlider(maximum:Int,position:Int,label:String)=ReasoningStepBar(activity,if(accent==palette.accent)palette.highlight else accent,
+            SettingsChrome.mix(bg,ink,.55f),bg).apply{
             max=maximum.coerceAtLeast(1);progress=position.coerceIn(0,max)
             contentDescription=label
         }

@@ -57,12 +57,12 @@ assert 'SparkAccent.save' not in colorPreview and 'getSharedPreferences' not in 
 assert 'context.applicationContext.getSharedPreferences(PREFS,Context.MODE_PRIVATE)' in accent
 assert 'p.edit()' not in accent and 'prefs(context).edit().putString(KEY,value).commit()' in accent
 assert 'if(current()==value)true else write(value.id)' in accent
-assert 'SparkAccent.current(c)' in nav and 'SparkAccent.color(c,darkMode,ink)' in nav
+assert 'SparkVisualStyle.palette(c,darkMode)' in nav and 'caption,icon,p.selection,p.highlight' in nav
 assert 'setEffort(value)' in reason and 'effortChoices(settings,experiment).any{it.id==value}' in compact(reason)
 assert 'Если сервис его отклонит, приложение не повторит запрос с другим значением.' in reason
 assert 'AnswerSizePreview.show' in m
-assert 'minimumHeight=dp(SettingsLayout.ROW_DP);' in x
-assert 'decorative(kind),lp(dp(SettingsLayout.ICON_SLOT_DP),dp(SettingsLayout.ICON_SLOT_DP))' in x
+assert 'minimumHeight=dp(SettingsLayout.ROW_DP)' in x
+assert 'decorative(kind).apply{visualScale=.98f},lp(dp(SettingsLayout.ICON_SLOT_DP),dp(SettingsLayout.ICON_SLOT_DP))' in x
 assert 'header(root,"Настройки",back=true' in x and 'header(root,"APIиключ",back=true' in x
 assert 'dp(55*choices.size)' not in x
 assert 'SettingsLayout.heightCap(resources.displayMetrics.heightPixels)' in x and 'SettingsLayout.width(resources.displayMetrics.widthPixels' in x
@@ -82,7 +82,7 @@ assert 'SettingsControlScale.parseBudget' in c and 'SettingsControlScale.budgetL
 assert 'SettingsSelectionMark' in c and 'INDICATOR_DP=32' in c and 'available.any' in c
 assert 's.footer' in c
 assert 'setting(model,"temperature","Температура"' in m and 'enabled=supportsTemperature' in x
-assert 'if(enabled)setOnClickListener' in x
+assert 'if(enabled)option.setOnClickListener' in x
 assert 'else if(page=="settings"&&jobsChanged)refreshSettingsGenerationNotice()' in m
 notice=m.split('private fun refreshSettingsGenerationNotice()',1)[1].split('private fun screenBody(',1)[0]
 assert 'settingsGenerationNotice?.visibility=' in notice and 'openSettings(' not in notice

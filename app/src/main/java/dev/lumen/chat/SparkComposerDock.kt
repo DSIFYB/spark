@@ -168,7 +168,7 @@ internal class SparkComposerDock(
             focused=value
             focusMotion?.cancel()
             focusMotion=null
-            val to=if(value)p.subtle else p.line
+            val to=if(value)SettingsChrome.mix(p.line,p.highlight,.72f) else p.line
             if(edge==to)return
             if(!animate||!ValueAnimator.areAnimatorsEnabled()){
                 edge=to;setStroke(strokeWidth,to);return

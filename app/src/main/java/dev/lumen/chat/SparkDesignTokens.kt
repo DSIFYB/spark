@@ -15,10 +15,10 @@ internal object SparkDesignTokens {
         val paper:Int get()=accentInk
         val mutedOnSoft:Int get()=muted
         val isDark:Boolean get()=bg==0xFF141517.toInt()
-        val user:Int get()=if(isDark)0xFF25272A.toInt() else 0xFFE9EBED.toInt()
+        val user:Int get()=if(isDark)0xFF322927.toInt() else 0xFFF5E9E2.toInt()
         val press:Int get()=if(isDark)0xFF2D3034.toInt() else 0xFFE0E2E5.toInt()
         val subtle:Int get()=if(isDark)0xFFA0A5AB.toInt() else 0xFF64686D.toInt()
-        val selection:Int get()=if(isDark)0xFF3A3D42.toInt() else 0xFFDCE0E4.toInt()
+        val selection:Int get()=if(isDark)0xFF493732.toInt() else 0xFFF5DBCD.toInt()
         val highlight:Int get()=if(isDark)0xFFFF765E.toInt() else 0xFFB7361E.toInt()
         val quietHighlight:Int get()=if(isDark)0xFF512D29.toInt() else 0xFFF6E5DF.toInt()
     }
@@ -81,8 +81,8 @@ internal object SparkDesignTokens {
         const val ICON_DP=24
         const val ICON_STROKE_DP=1.65f
         const val ROW_DP=52
-        const val CONTROL_RADIUS_DP=14
-        const val PANEL_RADIUS_DP=19
+        const val CONTROL_RADIUS_DP=16
+        const val PANEL_RADIUS_DP=22
         const val HEADER_DP=56
         const val DOCK_DP=52
         const val DOCK_SELECTION_RADIUS_DP=18

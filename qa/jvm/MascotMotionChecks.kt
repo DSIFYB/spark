@@ -63,10 +63,11 @@ fun main(){
     check(policy.pose(MascotMotion.Clip.ERROR,.5f).liftDp<0f)
     check(policy.pose(MascotMotion.Clip.SETTLE,.5f).liftDp<0f)
     check(policy.pose(MascotMotion.Clip.WORK_LOOP,Float.NaN)==policy.STILL)
-    // Real 46dp header must have a larger visible B body, not the tiny
+    // Real 48dp header must have a larger visible B body, not the tiny
     // logo caused by fitting the entire transparent 108dp drawable viewport.
-    val headerFit=policy.fitInk(46f,46f,46f*.075f,46f*.10f)
-    check(headerFit*(policy.INK_RIGHT-policy.INK_LEFT)>26f)
+    val bounds=policy.bounds(48f,48f,1f,true)
+    val headerFit=policy.fitInk(48f,48f,bounds.horizontal,bounds.vertical)
+    check(headerFit*(policy.INK_RIGHT-policy.INK_LEFT)>25f)
     // Bounding rectangle of the actual silhouette remains inside the View
     // across each whole-body pose and at small/large densities. Reflect the
     // production Canvas transform order, integer bounds, shifts and rotation.

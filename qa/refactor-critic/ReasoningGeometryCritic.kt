@@ -5,7 +5,7 @@ import kotlin.math.abs
 /** Actual compiled discrete-bar geometry and once-only selection guard.
  * The native SeekBar touch implementation is Android-owned. */
 fun main(){
-    check(ReasoningStepGeometry.TRACK_DP>=12)
+    check(ReasoningStepGeometry.TRACK_DP in 5..8)
     check(ReasoningStepGeometry.SELECTED_DP>ReasoningStepGeometry.TRACK_DP)
     check(ReasoningStepGeometry.TOUCH_DP>=SettingsLayout.TAP_DP)
     for(widthDp in listOf(280,320,360,411))for(density in listOf(1f,2.625f,3f))for(steps in 2..7){
@@ -27,5 +27,5 @@ fun main(){
     check(!guard.take(false)&&!guard.closed)
     check(guard.take(true)&&guard.closed)
     check(!guard.take(true)&&!guard.take(false))
-    println("PASS 14dp+ thick discrete segments, enlarged selected capsule, >=48dp native hit region, centers aligned to offered seek positions at phone widths/densities, dismissed/duplicate callbacks cannot commit")
+    println("PASS slim track and distinct thumb, >=48dp native hit region, centers aligned to offered seek positions at phone widths/densities, dismissed/duplicate callbacks cannot commit")
 }

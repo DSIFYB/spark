@@ -20,7 +20,7 @@ assert 's.reasoningSlider(ordered.lastIndex,original,' in q and 's.reasoningSlid
 assert 's.thinSlider(' not in q+r and c.count('s.thinSlider(')==3
 assert 'bar.manualSelected=v!=null&&ordered.any{it.id==v.id}' in q and 'bar.manualSelected=chosen!=null' in r
 assert 'layoutDirection=View.LAYOUT_DIRECTION_LTR' in c.split('internal class ReasoningStepBar',1)[1].split('internal class SettingsSelectionMark',1)[0]
-assert 'SettingsChrome.mix(bg,ink,.48f)' in c
+assert 'SettingsChrome.mix(bg,ink,.55f)' in c
 assert 'selectionGuard.take(s.dialog.isShowing)' in q and 'QuickReasoningPolicy.requiresWarning(choice,selected)' in q
 assert 'if(!dragging)choose(choice)' in q and 'if(cancelled){cancelled=false;bar.progress=original;preview(currentChoice);return}' in q
 assert 'else view?.let{choosePosition(it.progress)}' in r and 's.footer{if(available.any{it.id==selected})onSave(selected)}' in r
