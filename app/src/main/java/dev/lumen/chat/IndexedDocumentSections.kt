@@ -52,6 +52,24 @@ internal object IndexedDocumentSections {
     private val heading=Regex("""(?im)^##[ \t]+(?:(?:Раздел|Section)[ \t]+)?0*([1-9]\d?)(?:[.)][ \t]+|[ \t]*[-–—:][ \t]+|[ \t]+)([^\r\n]+)$""")
     private val anyHeading=Regex("""(?m)^ {0,3}#{1,6}[ \t]+[^\r\n]+$""")
     private val title=Regex("""^#[ \t]+[^\r\n]+$""")
+    // Only infer a series when every heading has a single, consecutive identifier.
+    // Dates, measurements and ambiguous headings do not establish coverage.
+    private val seriesId=Regex("""(?<![\p{L}\p{N}_-])(\p{L}{1,16})-([0-9]{1,8})(?![\p{L}\p{N}_-])""")
+    private val titleRange=Regex("""(?<![\p{L}\p{N}_-])(\p{L}{1,16})-([0-9]{1,8})\s*[-–—]\s*(\p{L}{1,16})-([0-9]{1,8})(?![\p{L}\p{N}_-])""")
+
+    private fun titleConflict(text:String,headings:List<MatchResult>):Boolean{
+        val span=titleRange.findAll(text).singleOrNull()?:return false
+        val prefix=span.groupValues[1]
+        if(prefix!=span.groupValues[3])return false
+        val ids=headings.map{heading->
+            val id=seriesId.findAll(heading.groupValues[2]).singleOrNull()?:return false
+            if(id.groupValues[1]!=prefix)return false
+            id.groupValues[2].toInt()
+        }
+        if(!ids.zipWithNext().all{(a,b)->b==a+1})return false
+        return span.groupValues[2].toInt()!=ids.first() || span.groupValues[4].toInt()!=ids.last()
+    }
+
     private val cyrillicWords=Regex("""[А-Яа-яЁё]+(?:[-–][А-Яа-яЁё]+)*""")
     private val words=Regex("""[\p{L}\p{M}]+(?:[-–’'][\p{L}\p{M}]+)*""")
     private val paragraphBreak=Regex("""\r?\n[ \t]*\r?\n""")
@@ -86,6 +104,8 @@ internal object IndexedDocumentSections {
             if(prefix>first)return invalid("Недопустимый заголовок документа.")
             val headingPrefix=text.substring(prefix,first).trim()
             if(headingPrefix.isNotEmpty()&&!title.matches(headingPrefix))return invalid("Перед разделами допускается только один заголовок документа.")
+            if(indices.size==spec.sections&&titleConflict(headingPrefix,sections))
+                return invalid("Диапазон в названии документа не совпадает с кодами разделов.")
         }else if(pre.isNotEmpty())return invalid("Продолжение должно начинаться с первого требуемого раздела, без повторного титула.")
         if(neededBreaks>0){
             for((i,m) in sections.withIndex()){
@@ -177,7 +197,7 @@ internal object IndexedDocumentSections {
         val range=spec.range(phase)
         val label=if(spec.russian)"Раздел" else "Section"
         val first=range.first.toString().padStart(2,'0')
-        return " Indexed document contract: output ONLY the sections ${range.first}–${range.last} of ${spec.sections}, in that exact order. For each section use one Markdown heading \"## $label $first. <section title from the user task or authorized source>\" with that section's correct increasing index (change the example index for each section). A single # document title is allowed before section 1 only. No other heading levels or title/preamble/conclusion outside these sections. Each section must contain ${spec.words.first}–${spec.words.last} ${if(spec.russian)"Russian " else ""}substantive words including its heading. ${volumePolicy(spec)} This explicit per-section range is mandatory; the general advice to return shorter useful text does not override it. Use distinct developed paragraphs, exact observations and their correct association, methods, interpretation, limits and quality checks as required by the user; never repeat text or invent values or sources. "+(if(sourcePresent)"Read the actual retained assignment, including all its units, using the provided local document tools before creating any section. " else "Use the actual user-provided data without inventing evidence or claiming a source was read. ")+"Do not copy previous sections. Do not emit [PAGE_BREAK] or manually pad pages. "+(spec.pageRange?.let{"Requested physical page range for the complete file: ${it.first}–${it.last}. Actual rendered pagination is unverified. "}?: "")+
+        return " Indexed document contract: output ONLY the sections ${range.first}–${range.last} of ${spec.sections}, in that exact order. For each section use one Markdown heading \"## $label $first. <section title from the user task or authorized source>\" with that section's correct increasing index (change the example index for each section). A single # title before section 1 must describe the entire document (all ${spec.sections} sections), never just this batch. Omit uncertain ranges. No other heading levels or title/preamble/conclusion outside these sections. Each section must contain ${spec.words.first}–${spec.words.last} ${if(spec.russian)"Russian " else ""}substantive words including its heading. ${volumePolicy(spec)} This explicit per-section range is mandatory; the general advice to return shorter useful text does not override it. Use distinct developed paragraphs, exact observations and their correct association, methods, interpretation, limits and quality checks as required by the user; never repeat text or invent values or sources. "+(if(sourcePresent)"Read the actual retained assignment, including all its units, using the provided local document tools before creating any section. " else "Use the actual user-provided data without inventing evidence or claiming a source was read. ")+"Do not copy previous sections. Do not emit [PAGE_BREAK] or manually pad pages. "+(spec.pageRange?.let{"Requested physical page range for the complete file: ${it.first}–${it.last}. Actual rendered pagination is unverified. "}?: "")+
             if(spec.sectionPages(format))"The client will start substantive sections on genuine new-page boundaries, not add blank pages." else "Use natural page flow."
     }
 }

@@ -53,6 +53,14 @@ fun main(args:Array<String>){
     val laidSecond=IndexedDocumentSections.layoutPart(spec,second,ArtifactFormat.DOCX)
     val expected=laidFirst+"\n\n[PAGE_BREAK]\n\n"+laidSecond
     check(IndexedDocumentSections.issue(spec,expected,1..16,ArtifactFormat.DOCX,laidOut=true)==null)
+    fun titleIssue(label:String)=IndexedDocumentSections.issue(spec,
+        expected.replace("Учебный отчёт",label).replace("HZ-","ЛАБ-"),1..16,ArtifactFormat.DOCX,laidOut=true)
+    check(titleIssue("Серии ЛАБ-01–ЛАБ-08")?.contains("Диапазон")==true)
+    check(titleIssue("Серии ЛАБ-01 — ЛАБ-16")==null)
+    check(titleIssue("Отчёт 2020–2024")==null)
+    check(titleIssue("Проект ПР-01–ПР-08")==null)
+    check(IndexedDocumentSections.guidance(spec,"first",ArtifactFormat.DOCX,true).contains("all 16 sections"))
+    println("PASS full title range, partial series, unrelated dates and independent project identifiers")
     val duplicateCombined=laidFirst+"\n\n[PAGE_BREAK]\n\n"+IndexedDocumentSections.layoutPart(spec,duplicate,ArtifactFormat.DOCX)
     check(IndexedDocumentSections.issue(spec,duplicateCombined,1..16,ArtifactFormat.DOCX,laidOut=true)?.contains("повтор")==true)
     check(expected.replace("[PAGE_BREAK]\n\n","").replace("\n\n\n\n","\n\n")==first+"\n\n"+second)
@@ -80,7 +88,9 @@ fun main(args:Array<String>){
     println("PASS 1: generic explicit count/range, exact D07 spec and both ordered parts, no gaps/duplicates/length violations/extra markers; local page boundaries preserve all original text")
 
     val secret="SYNTH_PRIVATE_MARK"
-    for(mode in listOf("legacy-solo","legacy-helper","repair-solo","repair-helper","repair-invalid","repair-transport","repair-tool","repair-second-invalid","repair-secret-input","repair-secret-output","repair-cancel")){
+    for(mode in listOf("partial-title","legacy-solo","legacy-helper","repair-solo","repair-helper","repair-invalid","repair-transport","repair-tool","repair-second-invalid","repair-secret-input","repair-secret-output","repair-cancel")){
+        val draft=if(mode=="partial-title")first.replace("Учебный отчёт","Серии HZ-01–HZ-08") else first
+        val savedDraft=IndexedDocumentSections.layoutPart(spec,draft,ArtifactFormat.DOCX)
         val helper=mode.endsWith("helper")
         SmokeHost().use{h->
             val owner=newLocalId();val importer=AttachmentImporter(h.ctx)
@@ -120,7 +130,7 @@ fun main(args:Array<String>){
                                 check(!p.has("document_section_range")&&"Return ONLY the exact numbered H2 sections" in system&&"Exception to the final-result/no-tool-calls schema" !in system)
                                 check(p.getJSONArray("document_coverage").getJSONObject(0).let{it.getInt("units_visible_completely_now")==it.getInt("total_units")})
                                 if(helper)check(p.getString("auxiliary_agent_evidence").contains("Компактная проверочная рубрика"))
-                                if(mode=="repair-second-invalid")check(p.getJSONArray("previous_file_drafts").getJSONObject(0).getString("content")==laidFirst)
+                                if(mode=="repair-second-invalid")check(p.getJSONArray("previous_file_drafts").getJSONObject(0).getString("content")==savedDraft)
                                 val target=p.getJSONArray("output_targets").getJSONObject(0).getString("step_id")
                                 when(mode){
                                     "repair-transport"->throw java.io.IOException("synthetic transport abort")
@@ -150,8 +160,8 @@ fun main(args:Array<String>){
                                     calls+=phase
                                     val target=p.getJSONArray("output_targets").getJSONObject(0).getString("step_id")
                                     if(phase=="first")answer(target,if(mode=="repair-secret-input")badFirst.replace(short2,short2+" "+secret)
-                                        else if(mode.startsWith("repair")&&mode!="repair-second-invalid")badFirst else first) else {
-                                        check(p.getJSONArray("previous_file_drafts").getJSONObject(0).getString("content")==laidFirst)
+                                        else if(mode.startsWith("repair")&&mode!="repair-second-invalid")badFirst else draft) else {
+                                        check(p.getJSONArray("previous_file_drafts").getJSONObject(0).getString("content")==savedDraft)
                                         answer(target,if(failSecond)first else if(mode=="repair-second-invalid")badSecond else second)
                                     }
                                 }
@@ -170,7 +180,12 @@ fun main(args:Array<String>){
                     })))
             }
             val failed=run(task,failSecond=mode=="legacy-solo")
-            if(mode=="legacy-solo"){
+            if(mode=="partial-title"){
+                check(failed.status==WorkStatus.FAILED&&failed.artifacts.isEmpty()&&writes==0)
+                check(calls==listOf("plan","read","first","second")&&failed.error?.contains("Диапазон")==true)
+                check(failed.steps.single{WorkPlan.documentSection(it)=="first"}.outputFiles.single().text==savedDraft)
+                println("PASS mismatched title blocks export, preserves first draft and makes no extra call")
+            }else if(mode=="legacy-solo"){
                 check(failed.status==WorkStatus.FAILED&&failed.artifacts.isEmpty()&&writes==0&&calls==listOf("plan","read","first","second")){failed.error.toString()}
                 val saved=failed.steps.single{WorkPlan.documentSection(it)=="first"}
                 check(saved.status==WorkStepStatus.COMPLETED&&saved.outputFiles.single().text==laidFirst&&WorkPlan.indexedDocumentSection(saved))

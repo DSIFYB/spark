@@ -26,6 +26,53 @@ private fun append(file:File,obj:JSONObject)=file.appendText(obj.toString()+"\n"
 private fun clean(s:String,key:String)=s.replace(key,"[REDACTED]")
     .replace(Regex("""(?i)Bearer\s+[A-Za-z0-9._~+/-]{8,}=?"""),"Bearer [REDACTED]")
     .replace(Regex("""(?i)\bsk-[A-Za-z0-9_-]{8,}\b"""),"[REDACTED]")
+// The D01 harness is single-process and serial. Never take over another capture.
+// Only attach numeric timings/status and fixed diagnostic enums, never raw errors.
+private fun finishBlindRound(owned:Boolean):Any {
+    if(!owned)return JSONObject.NULL
+    val snapshot=SparkApiDiagnostics.stopSnapshot()?:return JSONObject.NULL
+    return runCatching {
+        val records=JSONObject(snapshot).getJSONArray("records")
+        val request=(0 until records.length()).map{records.getJSONObject(it)}
+            .single{it.optString("operation") in setOf("chat","native")}
+        JSONObject().apply{
+            for(field in listOf("http_status","headers_ms","duration_ms","error","failure_stage"))
+                if(request.has(field))put(field,request.get(field))
+        }
+    }.getOrNull()?:JSONObject.NULL
+}
+
+private fun checkBlindTransport(){
+    for(status in listOf(200,429,502)){
+        var attempts=0
+        val api=OpenAiTransport{url->
+            attempts++
+            object:java.net.HttpURLConnection(url){
+                override fun connect(){}
+                override fun disconnect(){}
+                override fun usingProxy()=false
+                override fun getResponseCode()=status
+                override fun getOutputStream()=java.io.ByteArrayOutputStream()
+                override fun getContentType()="text/event-stream"
+                override fun getErrorStream()="{}".byteInputStream()
+                override fun getInputStream()=
+                    """data: {"choices":[{"delta":{"content":"private-marker"}}]}""".plus("\n\n").byteInputStream()
+            }
+        }
+        check(SparkApiDiagnostics.start())
+        val failure=runCatching{
+            api.stream(ApiConfig("https://example.invalid/v1","synthetic-key"),"test",
+                listOf(RequestMessage("user","private-marker"))){}
+        }.exceptionOrNull()
+        val row=finishBlindRound(true) as JSONObject
+        check(failure is ApiException && attempts==1 && row.getInt("http_status")==status)
+        check(row.getString("failure_stage")==if(status==200)"during_delivery" else "http_status")
+        check(row.getString("error")==when(status){200->"disconnected";429->"http_rate_limit";else->"http_server"})
+        check("private-marker" !in row.toString() && "synthetic-key" !in row.toString())
+    }
+    println("PASS D01 diagnosis: interrupted SSE vs 429 vs 502, no replay or private text")
+}
+
 private fun transport()=OpenAiTransport{url->
     check(url.protocol=="https"&&url.host=="lachuga.shop"&&url.path=="/api/llm/v1/chat/completions")
     val proxyUri=System.getenv("HTTPS_PROXY")?.takeIf{it.isNotBlank()}?.let(URI::create)
@@ -59,6 +106,7 @@ fun main(args:Array<String>){
         val metadata=JSONArray(files.mapIndexed{i,at->JSONObject().put("source","d${i+1}").put("file",at.name).put("bytes",at.sizeBytes)
             .put("sha256",at.originalSha256).put("preview_chars",minOf(800,at.text.length)).put("units",descs[i].totalUnits)})
         if("--preflight" in flags){
+            checkBlindTransport()
             println("PREFLIGHT "+metadata)
             println("PROMPT "+PROMPT)
             return
@@ -109,6 +157,7 @@ fun main(args:Array<String>){
                         if(allReceipts.add(visible))append(seenFile,JSONObject().put("sent_in_round",index).put("text",visible))
                     }
                     println("ROUND_START round=$index model=$model effort=$effort")
+                    val capture=SparkApiDiagnostics.start()
                     try{
                         api.streamWithInfo(r.config,model,m,selected,r.settings.temperature,call,{v->observed=v;info(v)},{v->
                             if(first==null)first=ms(t);chars+=v.length
@@ -117,6 +166,7 @@ fun main(args:Array<String>){
                         }).also{usage=it;success=true}
                     }catch(e:Exception){exceptionType=e.javaClass.simpleName;throw e}
                     finally{
+                        val transportInfo=finishBlindRound(capture)
                         // This callback receives ordinary content deltas only (Api.kt transport separates reasoning).
                         // Do not write large clipped fragments: a partial secret could straddle the truncation.
                         val raw=visible.toString()
@@ -138,7 +188,7 @@ fun main(args:Array<String>){
                         if(observed.sentReasoning==effort)matches++
                         conflict=conflict||observed.modelConflict||observed.reportedModel?.let{it!=model&&it!="deepseek-v4.1-flash"}==true
                         val u=usage?:observed.usage
-                        append(roundFile,JSONObject().put("round",index).put("ms",ms(t)).put("first_text_ms",first?:JSONObject.NULL)
+                        append(roundFile,JSONObject().put("transport",transportInfo).put("round",index).put("ms",ms(t)).put("first_text_ms",first?:JSONObject.NULL)
                             .put("visible_chars",chars).put("success",success).put("sent_effort",observed.sentReasoning?:JSONObject.NULL)
                             .put("reasoning_observed",observed.reasoningObserved).put("model_conflict",observed.modelConflict)
                             .put("input_tokens",u?.inputTokens?:JSONObject.NULL).put("output_tokens",u?.outputTokens?:JSONObject.NULL)

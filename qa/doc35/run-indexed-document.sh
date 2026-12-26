@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-A=$(realpath "${1:?pass 3.4 baseline app.jar}")
+A=$(realpath "${1:?pass Spark app.jar}")
 D=$(realpath "${2:?pass frozen benchmark root}")
 cd "$(dirname "$0")/../.."
 T=$(realpath "${LUMEN_TOOLCHAIN:-../spark-toolchain}")
@@ -17,5 +17,5 @@ fi
 H=qa/live/host
 java -Xmx1g -cp "$T/compiler/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 11 -Xfriend-paths="$FRIEND" -classpath "$B:$LIB" qa/doc35/IndexedDocumentChecks.kt qa/jvm/WorkFastDocumentChecks.kt qa/jvm/android/{Context,Cursor,Uri,AtomicFile}.kt "$H"/{HostXml,SmokeAdapters}.kt qa/live/stress/HostSystemClock.kt -d "$TMP/test.jar"
 sha256sum "$A"
-java -Xmx384m -cp "$TMP/test.jar:$B:$LIB" dev.lumen.chat.IndexedDocumentChecksKt "$D" "$PWD/qa/doc35"
+java -Xmx384m -cp "$TMP/test.jar:$B:$LIB" dev.lumen.chat.IndexedDocumentChecksKt "$D" "$PWD/out/qa/doc35"
 java -Xmx384m -cp "$TMP/test.jar:$B:$LIB" dev.lumen.chat.WorkFastDocumentChecksKt
