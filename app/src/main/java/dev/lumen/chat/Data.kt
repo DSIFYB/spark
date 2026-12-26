@@ -1955,12 +1955,13 @@ object ContextBuilder {
 
         val newest = projected(history.lastIndex)
         val newestExpanded = expand(newest)
-        val newestPrepared = if (estimate(newestExpanded) <= available) newestExpanded
+        val newestCost = estimateUpTo(newestExpanded, available)
+        val newestPrepared = if (newestCost <= available) newestExpanded
             else limitLatest(newest, newestExpanded, available)
         val latestTruncated = newestPrepared.text != newestExpanded.text ||
             newestPrepared.attachments.size != newestExpanded.attachments.size ||
             newest.attachments.size > FILE_LIMIT
-        available -= estimate(newestPrepared)
+        available -= if (newestPrepared === newestExpanded) newestCost else estimate(newestPrepared)
         if (memoryPart != null && memoryCost <= available / 2) {
             out.add(memoryPart)
             available -= memoryCost
@@ -1973,7 +1974,7 @@ object ContextBuilder {
             minOf(512, available / 6) else 0
         for (i in history.size - 2 downTo 0) {
             val expanded = expand(projected(i))
-            val need = estimate(expanded)
+            val need = estimateUpTo(expanded, available)
             if (need > available - summaryReserve || expanded.attachments.size > remainingImages) break
             kept.add(expanded)
             available -= need
@@ -1983,7 +1984,7 @@ object ContextBuilder {
         // If every older message fits without summarization, send it verbatim.
         if (dropped in 1..3) {
             val candidates = (dropped-1 downTo 0).map { expand(projected(it)) }
-            val cost = candidates.sumOf { estimate(it).toLong() }
+            val cost = candidates.sumOf { estimateUpTo(it, available).toLong() }
             val images = candidates.sumOf { it.attachments.size }
             if (cost <= available.toLong() && images <= remainingImages) {
                 kept.addAll(candidates)
@@ -1995,10 +1996,16 @@ object ContextBuilder {
         val summary = if (settings.memoryEnabled && dropped > 0) {
             summarize((dropped-1 downTo 0).asSequence().map(::projected), minOf(512, available) - OVERHEAD)
         } else ""
-        if (summary.isNotEmpty()) out.add(ChatMessage("user", summary, "summary", 0))
+        if (summary.isNotEmpty()) {
+            val part = ChatMessage("user", summary, "summary", 0)
+            out.add(part)
+            available -= estimate(part)
+        }
         out.addAll(kept.asReversed())
         out.add(newestPrepared)
-        return PreparedContext(out, out.sumOf(::estimate), dropped, summary, latestTruncated)
+        // Selected messages have already been accounted for exactly. Do not
+        // scan their content again simply to report the same context estimate.
+        return PreparedContext(out, budget - available, dropped, summary, latestTruncated)
     }
 
     /** Heuristic, never claim a provider's tokenizer or billing agrees. */
@@ -2036,7 +2043,36 @@ object ContextBuilder {
         return ((bytes + 2L) / 3L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
 
+    /**
+     * Exact below the allowance; a single sentinel otherwise. A declined
+     * historical turn (or overlong input) does not need its full UTF-8 count.
+     * Each UTF-16 unit contributes 1..3 bytes on average, even for an
+     * unmatched surrogate (1) or a pair (4 bytes for two units).
+     */
+    private fun textCostUpTo(text: String, limit: Int): Int {
+        val maxBytes = limit.toLong() * 3L
+        if (text.length > maxBytes) return limit + 1
+        if (text.length <= limit) return textCost(text)
+        var bytes = 0L
+        var i = 0
+        while (i < text.length) {
+            val width = utf8Width(text, i)
+            bytes += width
+            if (bytes > maxBytes) return limit + 1
+            i += if (width == 4) 2 else 1
+        }
+        return ((bytes + 2L) / 3L).toInt()
+    }
+
+    private fun estimateUpTo(message: ChatMessage, limit: Int): Int {
+        val base = OVERHEAD + message.attachments.size * IMAGE_ESTIMATE
+        if (base > limit) return limit + 1
+        val cost = textCostUpTo(message.text, limit - base)
+        return base + cost
+    }
+
     private fun expand(message: ChatMessage): ChatMessage {
+        if (message.attachments.isEmpty()) return message
         val files = message.attachments.take(FILE_LIMIT)
         val documents = files.filter { it.imagePath.isEmpty() && it.text.isNotBlank() }
         val text = if (documents.isEmpty()) message.text else buildString {
@@ -2056,8 +2092,11 @@ object ContextBuilder {
     }
 
     private fun limitLatest(original: ChatMessage, expanded: ChatMessage, budget: Int): ChatMessage {
-        val imageBudget = (budget - OVERHEAD - textCost(original.text).coerceAtMost(budget / 2)).coerceAtLeast(0)
-        val images = expanded.attachments.take(imageBudget / IMAGE_ESTIMATE)
+        val images = if (expanded.attachments.isEmpty()) expanded.attachments else {
+            val cap = budget / 2
+            val imageBudget = (budget - OVERHEAD - textCostUpTo(original.text, cap).coerceAtMost(cap)).coerceAtLeast(0)
+            expanded.attachments.take(imageBudget / IMAGE_ESTIMATE)
+        }
         val textBudget = (budget - OVERHEAD - images.size * IMAGE_ESTIMATE).coerceAtLeast(0)
         return expanded.copy(text = fit(expanded.text, textBudget), attachments = images)
     }
@@ -2075,18 +2114,29 @@ object ContextBuilder {
 
     private fun fit(value: String, limit: Int): String {
         if (limit <= 0) return ""
-        if (textCost(value) <= limit) return value
-        val maxBytes = limit.toLong() * 3L - 3L // reserve the ellipsis
+        if (value.length <= limit) return value
+        val maxBytes = limit.toLong() * 3L
+        val prefixBytes = maxBytes - 3L // reserve the ellipsis
         var bytes = 0L
         var i = 0
+        while (i < value.length) {
+            val width = utf8Width(value, i)
+            if (bytes + width > prefixBytes) break
+            bytes += width
+            i += if (width == 4) 2 else 1
+        }
+        var cut = i
+        // For exact fits in the three bytes held back for the ellipsis,
+        // finish the bounded scan, rather than truncating an already fitting value.
         while (i < value.length) {
             val width = utf8Width(value, i)
             if (bytes + width > maxBytes) break
             bytes += width
             i += if (width == 4) 2 else 1
         }
-        if (i > 0 && value[i - 1].isHighSurrogate()) i--
-        return value.substring(0, i) + "…"
+        if (i == value.length) return value
+        if (cut > 0 && value[cut - 1].isHighSurrogate()) cut--
+        return value.substring(0, cut) + "…"
     }
 
     private fun safeLabel(value: String): String =
