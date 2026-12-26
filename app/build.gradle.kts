@@ -6,8 +6,8 @@ android {
         applicationId = "dev.lumen.chat.preview"
         minSdk = 26
         targetSdk = 34
-        versionCode = 74
-        versionName = "4.0.5"
+        versionCode = 75
+        versionName = "4.0.6"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_11; targetCompatibility = JavaVersion.VERSION_11 }
     kotlinOptions { jvmTarget = "11" }

@@ -39,6 +39,13 @@ internal object CrashReceiptPolicy {
         }
         return out.toString().also{check(it.toByteArray(Charsets.UTF_8).size<=MAX_BYTES)}
     }
+    data class Version(val name:String,val code:Long)
+    fun version(raw:String):Version?=runCatching{
+        val valid=validated(raw)?:return null
+        val obj=JSONObject(valid)
+        Version(obj.getString("version"),obj.getLong("version_code"))
+    }.getOrNull()
+
     /** Re-validate private bytes before manual export. Unknown fields or
      * malformed receipts are rejected rather than echoed verbatim. */
     fun validated(raw:String):String?=runCatching{
@@ -112,17 +119,22 @@ internal object SparkCrashReceipt {
     private var installed:CrashReceiptHandler?=null
     val isArmed:Boolean get()=recorder.isArmed
     private fun target(context:Context)=File(context.noBackupFilesDir,"spark-crash-receipt.json")
-    @Synchronized fun arm(context:Context):Boolean=runCatching{
+    fun currentVersion(context:Context):CrashReceiptPolicy.Version?=runCatching{
         val app=context.applicationContext
         val pkg=app.packageManager.getPackageInfo(app.packageName,0)
         val code=if(android.os.Build.VERSION.SDK_INT>=28)pkg.longVersionCode else @Suppress("DEPRECATION") pkg.versionCode.toLong()
+        CrashReceiptPolicy.Version(pkg.versionName.orEmpty(),code)
+    }.getOrNull()
+    @Synchronized fun arm(context:Context):Boolean=runCatching{
+        val app=context.applicationContext
+        val version=currentVersion(app)?:return false
         val previous=Thread.getDefaultUncaughtExceptionHandler()?:return false
         if(installed==null){
             val handler=CrashReceiptHandler(previous,recorder::record)
             Thread.setDefaultUncaughtExceptionHandler(handler)
             installed=handler
         }else if(previous!==installed)return false
-        recorder.arm(target(app),pkg.versionName.orEmpty(),code,android.os.Looper.getMainLooper().thread)
+        recorder.arm(target(app),version.name,version.code,android.os.Looper.getMainLooper().thread)
     }.getOrDefault(false)
     fun disarm()=recorder.disarm()
     fun read(context:Context):String?=CrashReceiptRecorder.read(target(context))

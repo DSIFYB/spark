@@ -206,7 +206,7 @@ internal object SparkApiDiagnostics {
         "timeout","deadline","unavailable","not_supported","invalid_tool","completed","blocked_url","redirect_blocked","cross_site_redirect",
         "redirect_loop","redirect_limit","content_type","too_large","no_text","http_status","download","busy","protocol",
         "rate_limit","quota_limit","auth_required","access_denied","invalid_response","no_sources","invalid_query",
-        "worker_setup_failed","worker_io_failed","worker_failed")
+        "worker_setup_failed","worker_io_failed","worker_failed","image_memory")
     // Caller gives actual allowlisted outcome; all free-form strings are ignored.
     fun beginLocalAction(name:String):Ticket?=
         if(name in actionNames)open(Operation.LOCAL_ACTION,null,name)else null

@@ -7,6 +7,7 @@ import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
+import android.view.View
 import android.view.ViewTreeObserver
 import android.widget.ImageView
 import java.util.concurrent.ArrayBlockingQueue
@@ -77,43 +78,55 @@ internal fun decodeSparkGeneratedImage(app:Context,receipt:GeneratedChatImage,sa
     return bitmap
 }
 
-/** Ask for a thumbnail only once the card intersects the viewport. Detach
- * unsubscribes; a previously drawn chat never receives a later completion. */
+/** Retain a drawable only while its card intersects the viewport. The cache
+ * remains the bounded reuse owner; a long ScrollView must not retain every
+ * formerly visible bitmap after a cache eviction. No global bitmap.recycle():
+ * another visible view may be sharing the same cached image. */
 internal class SparkGeneratedImageThumb(
     context:Context,private val receipt:GeneratedChatImage,private val target:Int,
     private val loader:SparkGeneratedImageThumbs,private val onFailure:()->Unit
 ):ImageView(context) {
     private var cancel:(()->Unit)?=null
-    private var terminal=false
+    private var loaded=false
+    private var failed=false
     private val bounds=Rect()
-    private val afterCapacity=Runnable { if(isAttachedToWindow&&!terminal&&cancel==null)invalidate() }
+    private fun visible()=isAttachedToWindow&&isShown&&windowVisibility==View.VISIBLE&&getGlobalVisibleRect(bounds)
+    private val afterCapacity=Runnable { if(visible()&&!failed&&!loaded&&cancel==null)invalidate() }
     private val ready=ViewTreeObserver.OnPreDrawListener {
-        if(!terminal&&cancel==null&&isAttachedToWindow&&isShown&&getGlobalVisibleRect(bounds)) {
+        if(!visible())release()
+        else if(!failed&&!loaded&&cancel==null) {
             val stop=loader.request(receipt,target){bmp->
-                if(isAttachedToWindow) {
-                    terminal=true
-                    if(bmp!=null)setImageBitmap(bmp) else onFailure()
-                    unsubscribe()
+                // Recheck, since a queued decode can finish after a scroll.
+                cancel=null
+                if(visible()){
+                    if(bmp!=null){loaded=true;setImageBitmap(bmp)}
+                    else{failed=true;onFailure()}
                 }
             }
-            if(!terminal){
+            // A cache hit calls back synchronously and already set loaded.
+            if(!failed&&!loaded){
                 cancel=stop
                 if(stop==null){removeCallbacks(afterCapacity);postDelayed(afterCapacity,125L)}
             }
         }
         true
     }
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        if(!terminal)viewTreeObserver.addOnPreDrawListener(ready)
-    }
-    private fun unsubscribe(){
-        if(viewTreeObserver.isAlive)viewTreeObserver.removeOnPreDrawListener(ready)
+    private fun release(){
         removeCallbacks(afterCapacity)
         cancel?.invoke();cancel=null
+        if(loaded){loaded=false;setImageDrawable(null)}
+    }
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if(!failed)viewTreeObserver.addOnPreDrawListener(ready)
+    }
+    override fun onWindowVisibilityChanged(visibility:Int){
+        super.onWindowVisibilityChanged(visibility)
+        if(isAttachedToWindow&&visibility!=View.VISIBLE)release()
     }
     override fun onDetachedFromWindow() {
-        unsubscribe()
+        if(viewTreeObserver.isAlive)viewTreeObserver.removeOnPreDrawListener(ready)
+        release()
         super.onDetachedFromWindow()
     }
 }

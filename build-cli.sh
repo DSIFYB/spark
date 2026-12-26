@@ -27,7 +27,7 @@ publish(){
 cp -R app/src/main/assets/. "$B/assets/"
 cp -R "$P/extracted/assets/." "$B/assets/"
 "$BT/aapt2" compile --dir app/src/main/res -o "$B/resources.zip"
-"$BT/aapt2" link -I "$AJ" --manifest app/src/main/AndroidManifest.xml --min-sdk-version 26 --target-sdk-version 34 --version-code 74 --version-name 4.0.5 -A "$B/assets" -o "$B/base.apk" "$B/resources.zip"
+"$BT/aapt2" link -I "$AJ" --manifest app/src/main/AndroidManifest.xml --min-sdk-version 26 --target-sdk-version 34 --version-code 75 --version-name 4.0.6 -A "$B/assets" -o "$B/base.apk" "$B/resources.zip"
 mapfile -t FILES < <(find app/src/main/java -name '*.kt' | sort)
 CP="$AJ:$C/stdlib.jar:$P/extracted/classes.jar:$P/bcprov.jar:$P/bcpkix.jar:$P/bcutil.jar:$WEB_CP"
 java -Xmx2g -cp "$C/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 11 -cp "$CP" -d "$B/app.jar" "${FILES[@]}"
@@ -72,7 +72,7 @@ KEY="${LUMEN_KEYSTORE:?Signing requires an explicitly supplied private keystore}
 : "${LUMEN_KEY_PASSWORD:?Supply signing key password securely via environment}"
 : "${LUMEN_KEY_ALIAS:?Supply signing key alias}"
 if [ ! -f "$KEY" ]; then echo "Signing keystore unavailable" >&2; exit 1; fi
-"$BT/apksigner" sign --ks "$KEY" --ks-pass env:LUMEN_KEYSTORE_PASSWORD --key-pass env:LUMEN_KEY_PASSWORD --ks-key-alias "$LUMEN_KEY_ALIAS" --out "$OUT/Spark-4.0.5.apk" "$B/aligned.apk"
-"$BT/apksigner" verify --verbose "$OUT/Spark-4.0.5.apk"
-"$BT/aapt" dump badging "$OUT/Spark-4.0.5.apk" | sed -n '1,15p'
-sha256sum "$OUT/Spark-4.0.5.apk"
+"$BT/apksigner" sign --ks "$KEY" --ks-pass env:LUMEN_KEYSTORE_PASSWORD --key-pass env:LUMEN_KEY_PASSWORD --ks-key-alias "$LUMEN_KEY_ALIAS" --out "$OUT/Spark-4.0.6.apk" "$B/aligned.apk"
+"$BT/apksigner" verify --verbose "$OUT/Spark-4.0.6.apk"
+"$BT/aapt" dump badging "$OUT/Spark-4.0.6.apk" | sed -n '1,15p'
+sha256sum "$OUT/Spark-4.0.6.apk"

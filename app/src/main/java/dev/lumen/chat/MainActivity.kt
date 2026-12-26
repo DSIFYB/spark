@@ -4852,50 +4852,72 @@ class MainActivity : Activity() {
         }
         val crashArmed=SparkCrashReceipt.isArmed
         box.addView(label(tr("Отчёт о вылете","Crash receipt"),15f,face=medium()).apply{setPadding(dp(10),dp(10),dp(10),dp(3))},ww())
-        box.addView(label(tr("Один технический отчёт переживёт вылет. Только версия и названия методов, без текста сообщений или ключей. Включение на один запуск; экспорт вручную.",
-            "One technical receipt survives a crash. Only version and method names, no message text or keys. Opt in for this run; manual export."),12f,colors.muted).apply{setPadding(dp(10),0,dp(10),dp(6))},ww())
+        box.addView(label(tr("Отчёт о необработанном исключении Java. Только версия и названия методов, без текста сообщений или ключей. Включение на один запуск; экспорт вручную. При завершении процесса Android отчёт может отсутствовать.",
+            "A receipt for an uncaught Java exception, if captured. Only version and method names, no message text or keys. Opt in for this run; manual export. Android process termination may leave no receipt."),12f,colors.muted).apply{setPadding(dp(10),0,dp(10),dp(6))},ww())
         box.addView(buttonLink(if(crashArmed)tr("Выключить запись вылета","Disable crash receipt")else tr("Включить запись вылета","Enable crash receipt")){
             if(crashArmed){SparkCrashReceipt.disarm();openSettings()}
             else if(SparkCrashReceipt.arm(this))openSettings()
             else toast(tr("Не удалось включить запись","Could not enable crash receipt"))
         },ww())
-        if(SparkCrashReceipt.read(this)!=null){
+        val crash=SparkCrashReceipt.read(this)
+        val version=crash?.let(CrashReceiptPolicy::version)
+        if(version!=null){
+            val current=SparkCrashReceipt.currentVersion(this)
+            val older=current!=null&&current!=version
+            val saved=tr("Последний отчёт: Spark ${version.name} (${version.code})","Last receipt: Spark ${version.name} (${version.code})")
+            box.addView(label(saved+if(older)tr(" · другая версия приложения"," · different app version")else "",13f,colors.muted)
+                .apply{setPadding(dp(10),0,dp(10),dp(6))},ww())
             box.addView(buttonLink(tr("Сохранить отчёт о вылете","Save crash receipt")){
-                if(SparkApiDiagnostics.isRecording||DiagnosticExport.pending!=null||DiagnosticExport.inFlight){
-                    toast(tr("Сначала сохрани или удали текущий журнал","Save or discard the current log first"))
-                    return@buttonLink
-                }
-                DiagnosticExport.pending=SparkCrashReceipt.read(this)
-                if(DiagnosticExport.pending==null)toast(tr("Отчёт недоступен","Receipt unavailable"))
-                else beginDiagnosticExport()
+                if(DiagnosticExport.inFlight){toast(tr("Дождись завершения сохранения","Wait for the current export"));return@buttonLink}
+                DiagnosticExport.crashPending=SparkCrashReceipt.read(this)
+                if(DiagnosticExport.crashPending==null)toast(tr("Отчёт недоступен","Receipt unavailable"))
+                else beginDiagnosticExport(crash=true)
+            },ww())
+            box.addView(buttonLink(tr("Копировать отчёт о вылете","Copy crash receipt")){
+                val receipt=SparkCrashReceipt.read(this)
+                if(receipt==null)toast(tr("Отчёт недоступен","Receipt unavailable"))
+                else try{copyText(receipt)}catch(_:Exception){toast(tr("Не удалось скопировать отчёт","Could not copy receipt"))}
             },ww())
             box.addView(buttonLink(tr("Удалить отчёт о вылете","Delete crash receipt")){
                 if(!SparkCrashReceipt.remove(this))toast(tr("Не удалось удалить отчёт","Could not delete receipt"))
                 openSettings()
             },ww())
-        }
+        }else box.addView(label(tr("Сохранённого отчёта пока нет.","No saved receipt yet."),13f,colors.muted)
+            .apply{setPadding(dp(10),0,dp(10),dp(6))},ww())
     }
-    private fun beginDiagnosticExport(){
-        if(DiagnosticExport.pending==null||DiagnosticExport.inFlight)return
+    private fun beginDiagnosticExport(crash:Boolean=false){
+        val snapshot=if(crash)DiagnosticExport.crashPending else DiagnosticExport.pending
+        if(snapshot==null||DiagnosticExport.inFlight)return
         DiagnosticExport.inFlight=true
         val stamp=java.text.SimpleDateFormat("yyyyMMdd-HHmmss",java.util.Locale.ROOT).format(java.util.Date())
         try{startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{
-            addCategory(Intent.CATEGORY_OPENABLE);type="application/json";putExtra(Intent.EXTRA_TITLE,"Spark-diagnostics-$stamp.json")
-        },DIAGNOSTIC_EXPORT_REQUEST)}catch(_:Exception){DiagnosticExport.inFlight=false;toast(tr("Не удалось открыть сохранение","Could not open Save"))}
+            addCategory(Intent.CATEGORY_OPENABLE);type="application/json"
+            putExtra(Intent.EXTRA_TITLE,if(crash)"Spark-crash-$stamp.json" else "Spark-diagnostics-$stamp.json")
+        },if(crash)CRASH_EXPORT_REQUEST else DIAGNOSTIC_EXPORT_REQUEST)}catch(_:Exception){
+            DiagnosticExport.inFlight=false
+            if(crash)DiagnosticExport.crashPending=null
+            toast(tr("Не удалось открыть сохранение","Could not open Save"))
+        }
     }
-    private fun finishDiagnosticExport(resultCode:Int,data:Intent?){
-        val snapshot=DiagnosticExport.pending;val uri=data?.data
+    private fun finishDiagnosticExport(resultCode:Int,data:Intent?,crash:Boolean=false){
+        val snapshot=if(crash)DiagnosticExport.crashPending else DiagnosticExport.pending
+        val uri=data?.data
         if(resultCode!=RESULT_OK||snapshot==null||uri?.scheme!="content"){
+            if(crash)DiagnosticExport.crashPending=null
             DiagnosticExport.inFlight=false;if(page=="settings")openSettings();return
         }
         disk.execute{
             val saved=runCatching{ExportStaging.writeVerifiedBytes(snapshot.toByteArray(Charsets.UTF_8),
                 openDestination={contentResolver.openOutputStream(uri,"wt")},readDestination={contentResolver.openInputStream(uri)})}.isSuccess
-            if(saved&&DiagnosticExport.pending===snapshot)DiagnosticExport.pending=null
+            if(crash)DiagnosticExport.crashPending=null
+            else if(saved&&DiagnosticExport.pending===snapshot)DiagnosticExport.pending=null
             DiagnosticExport.inFlight=false
-            main{toast(if(saved)tr("Диагностический JSON сохранён","Diagnostic JSON saved")else tr("Запись не подтверждена; журнал остался в памяти","Save could not be verified; log remains in memory"));if(page=="settings")openSettings()}
+            main{toast(if(saved)tr("Диагностический JSON сохранён","Diagnostic JSON saved")else if(crash)
+                tr("Запись не подтверждена; отчёт остался в приложении","Save could not be verified; receipt remains in the app")else
+                tr("Запись не подтверждена; журнал остался в памяти","Save could not be verified; log remains in memory"));if(page=="settings")openSettings()}
         }
     }
+
     private fun behaviorToneLabel(tone:BehaviorTone)=when(tone){
         BehaviorTone.DEFAULT -> tr("По умолчанию","Default")
         BehaviorTone.PROFESSIONAL -> tr("Профессиональный","Professional")
@@ -5803,7 +5825,7 @@ class MainActivity : Activity() {
     @Deprecated("Compatibility with Framework document picker")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
-        if(requestCode==DIAGNOSTIC_EXPORT_REQUEST){finishDiagnosticExport(resultCode,data);return}
+        if(requestCode==DIAGNOSTIC_EXPORT_REQUEST||requestCode==CRASH_EXPORT_REQUEST){finishDiagnosticExport(resultCode,data,requestCode==CRASH_EXPORT_REQUEST);return}
         if(workController?.activityResult(requestCode,resultCode,data)==true)return
         if(requestCode in 91..94){pendingWorkActivityResult=Triple(requestCode,resultCode,data);return}
         if(requestCode==ProfileMemoryActivity.REQUEST_CODE){
@@ -6522,8 +6544,10 @@ class MainActivity : Activity() {
         private const val ALARM_SETTINGS_REQUEST=77
         private const val ALARM_NOTIFICATION_REQUEST=906
         private const val DIAGNOSTIC_EXPORT_REQUEST=85
+        private const val CRASH_EXPORT_REQUEST=88
         private object DiagnosticExport{
             @Volatile var pending:String?=null
+            @Volatile var crashPending:String?=null
             @Volatile var inFlight=false
         }
     }

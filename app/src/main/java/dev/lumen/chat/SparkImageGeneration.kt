@@ -3,13 +3,11 @@ package dev.lumen.chat
 import android.content.Context
 import android.graphics.BitmapFactory
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
-import java.util.Base64
 import java.util.concurrent.CancellationException
 import java.util.zip.CRC32
 
@@ -301,7 +299,7 @@ internal class SparkImageFailure(val safeMessage:String,val code:String,val stat
     override val diagnosticCode:String get()=when(code){
         "key_rejected"->"auth_required";"insufficient_quota"->"quota_limit";"invalid_image"->"invalid_response"
         "model_not_found"->"unavailable";"upstream_error","transport"->"provider_failure"
-        "timeout","rate_limit"->code;else->"http_status"
+        "timeout","rate_limit","image_memory"->code;else->"http_status"
     }
 }
 
@@ -310,8 +308,6 @@ internal object TookenImageClient {
     const val ENDPOINT="$BASE/images/generations"
     const val EDIT_ENDPOINT="$BASE/images/edits"
     private const val DEADLINE=180_000L
-    // JSON body contains one Base64-encoded PNG, not a remote image URL.
-    private const val MAX_RESPONSE=(SparkImagePng.MAX_BYTES+2)/3*4+64*1024
 
     fun generate(connection:SparkImageConnection,brief:String,parent:ApiCall,
                  observeStatus:(Int)->Unit={},
@@ -384,31 +380,7 @@ internal object TookenImageClient {
                     val status=http.responseCode
                     observeStatus(status)
                     if(status!=200)throw error(status)
-                    val mime=http.getHeaderField("Content-Type")?.substringBefore(';')?.trim()
-                    if(!mime.equals("application/json",ignoreCase=true))invalidImage()
-                    val declared=http.contentLengthLong
-                    if(declared>MAX_RESPONSE)invalidImage()
-                    val bytes=http.inputStream.use{input->
-                        val out=ByteArrayOutputStream()
-                        val buffer=ByteArray(8192)
-                        while(true){
-                            call.check()
-                            val n=input.read(buffer)
-                            if(n<0)break
-                            if(n==0||n>MAX_RESPONSE-out.size())invalidImage()
-                            out.write(buffer,0,n)
-                        }
-                        out.toByteArray()
-                    }
-                    if(declared>=0&&bytes.size.toLong()!=declared)invalidImage()
-                    val root=ApiWireJson.objectOrNull(String(bytes,Charsets.UTF_8))?:invalidImage()
-                    val data=root.optJSONArray("data")?.takeIf{it.length()==1}?:invalidImage()
-                    val encoded=(data.optJSONObject(0)?.opt("b64_json") as? String)
-                        ?.takeIf{it.length in 1..((SparkImagePng.MAX_BYTES+2)/3*4)}?:invalidImage()
-                    val decoded=try{Base64.getDecoder().decode(encoded)}catch(_:IllegalArgumentException){invalidImage()}
-                    SparkImagePng.inspect(decoded)?:invalidImage()
-                    call.check()
-                    decoded
+                    TookenImageResponse.read(http,call)
                 } finally {
                     call.detach(http);runCatching{http.disconnect()}
                 }
@@ -433,7 +405,6 @@ internal object TookenImageClient {
         else->SparkImageFailure("Tooken отклонил запрос генерации (HTTP $code). Изображение не получено.","rejected",code)
     }
     private fun timeout()=SparkImageFailure("Tooken не успел вернуть изображение. Запрос не повторён; проверь историю расходов.","timeout")
-    private fun invalidImage():Nothing=throw SparkImageFailure("Tooken не вернул корректный PNG. Запрос не повторён.","invalid_image")
     fun validKey(value:String):Boolean=value.length in 8..8192&&value.all{it in '!'..'~'}
 }
 
@@ -496,7 +467,8 @@ internal class GeneratedImageStore(
     fun save(bytes:ByteArray,call:ApiCall):GeneratedChatImage{
         call.check()
         val (w,h)=SparkImagePng.inspect(bytes)?:throw IOException("Некорректный PNG")
-        if(!decode(bytes,w,h))throw IOException("Не удалось декодировать PNG")
+        val verified=try{decode(bytes,w,h)}catch(_:OutOfMemoryError){call.check();throw imageMemoryFailure()}
+        if(!verified)throw IOException("Не удалось декодировать PNG")
         call.check()
         val receipt=GeneratedChatImage(newLocalId(),w,h,bytes.size,SparkImagePng.sha256(bytes))
         val file=File(root,receipt.id)
