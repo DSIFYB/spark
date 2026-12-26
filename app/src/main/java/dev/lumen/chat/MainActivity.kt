@@ -76,6 +76,7 @@ class MainActivity : Activity() {
     private var chats:List<ChatThread> = emptyList()
     private var active:ChatThread? = null
     private var models:List<ModelInfo> = emptyList()
+    private var catalogFromPreset=false
     private var page = "loading"
     private val startupRoutes=SparkStartupRoutes()
     private var workController:WorkController?=null
@@ -429,7 +430,7 @@ class MainActivity : Activity() {
                 val partialRecovery=GenerationCoordinator.recoverPartials(store)
                 importer=AttachmentImporter(applicationContext)
                 val s=store.settings()
-                val secret=store.apiKey()
+                val secret=store.apiKeyFor(s.baseUrl)
                 // Read revision before disk history: a result committed between these
                 // two reads will be reconciled from the coordinator on the UI thread.
                 val loadedRevisions=GenerationCoordinator.snapshots().associate{it.chatId to it.revision}
@@ -463,6 +464,7 @@ class MainActivity : Activity() {
                 val loadedMemory=store.requestMemoryFor(s.baseUrl,preferred.id)
                 main {
                     settings=s.copy(reasoning=storedEffort(s.baseUrl,s.model,s.reasoning)); key=secret
+                    models=TookenCatalog.models(s.baseUrl);catalogFromPreset=models.isNotEmpty()
                     memory=loadedMemory.context;profileMemory=loadedMemory.profile;memoryScope=preferred.projectId
                     memoryChatId=preferred.id;memoryEndpoint=s.baseUrl;memoryReady=true
                     agentProfile=loadedAgent;agentProject=loadedAgentProject
@@ -1070,6 +1072,7 @@ class MainActivity : Activity() {
     /** Work's legacy task details remain available for tool receipts,
      * recovery, terminal and saved unsent drafts; not another main tab. */
     private fun openAdvancedWork(taskId:String?=null,retainedDraft:Boolean=false){
+        if(providerSwitchBusy())return
         if(localBusy()||active?.temporary==true)return
         if(taskId!=null&&!validLocalId(taskId))return
         val fromChat=page=="chat"&&!isAgentChat()
@@ -4337,6 +4340,7 @@ class MainActivity : Activity() {
         }
         val connect=section(modelGroup,tr("Подключение","Connection"))
         val host=try{URI(settings.baseUrl).host.orEmpty()}catch(_:Exception){""}
+        setting(connect,"globe",tr("Провайдер ИИ","AI provider"),ModelProvider.display(settings.baseUrl)){chooseModelProvider()}
         setting(connect,"key",tr("API и ключ","API and key"),
             if(key.isBlank())tr("Нет подключения","Not connected") else host.ifBlank{tr("Подключено","Connected")}){openConnection()}
         setting(connect,"globe",tr("Сервис интернет-поиска","Web search provider"),settings.webSearchProvider.label+tr(" · без ключа"," · no key required")){
@@ -4369,6 +4373,7 @@ class MainActivity : Activity() {
             setPaddingRelative(dp(SettingsLayout.ROW_TEXT_INSET_DP),0,dp(SettingsLayout.ROW_INSET_DP),dp(8))
         },ww())
         setting(model,"arena",tr("Арена моделей","Model arena"),tr("Сравнить ответы 2–3 моделей","Compare answers from 2–3 models")){
+            if(providerSwitchBusy())return@setting
             hideIme();startActivity(Intent(this,ArenaActivity::class.java))
         }
         addApiDiagnostics(modelGroup)
@@ -4685,12 +4690,69 @@ class MainActivity : Activity() {
             }.show()
     }
 
+    /** A provider picker is not a request and cannot upload history. The
+     * existing per-chat endpoint consent is required on the next paid send. */
+    private fun providerSwitchBusy():Boolean {
+        if(!connectionBusy)return false
+        toast(tr("Дождись сохранения подключения","Wait for the connection to be saved"));return true
+    }
+    /** Disk writes can partially succeed (e.g. encrypted key saved, settings
+     * readback failed). Never leave an old UI key active against new disk state. */
+    private fun recoverConnectionAfterSaveFailure(){
+        val recovered=runCatching{val current=store.settings();current to store.apiKeyFor(current.baseUrl)}.getOrNull()
+        main {
+            recovered?.let{settings=it.first}
+            key=recovered?.second.orEmpty();models=TookenCatalog.models(settings.baseUrl);catalogFromPreset=models.isNotEmpty()
+            modelBusy=false;connectionBusy=false;contextNote="";usageNote="";reloadScopedMemory(force=true)
+            if(page=="connection")openConnection() else if(page=="settings")openSettings()
+            toast(tr("Не удалось подтвердить сохранение. Проверь подключение.","Could not confirm the save. Check the connection."))
+        }
+    }
+    private fun chooseModelProvider(){
+        if(connectionBusy||modelBusy){toast(tr("Дождись проверки подключения","Wait for the connection check"));return}
+        val providers=ModelProvider.entries
+        val labels=providers.map{it.label}+tr("Другой API…","Other API…")
+        val current=providers.indexOf(ModelProvider.forEndpoint(settings.baseUrl)).let{if(it<0)providers.size else it}
+        dialog().setTitle(tr("Провайдер ИИ","AI provider"))
+            .setSingleChoiceItems(labels.toTypedArray(),current){d,i->
+                d.dismiss()
+                if(i==providers.size)openConnection() else selectModelProvider(providers[i])
+            }.setNegativeButton(tr("Отмена","Cancel"),null).show()
+    }
+    private fun selectModelProvider(provider:ModelProvider){
+        if(connectionBusy||modelBusy||credentialMutationBlocked())return
+        val old=settings
+        if(old.baseUrl.trimEnd('/')==provider.baseUrl){if(key.isBlank())openConnection();return}
+        connectionBusy=true
+        disk.execute {
+            try {
+                // The old connection remains untouched if persistence fails.
+                val saved=store.settings()
+                require(saved.baseUrl.trimEnd('/')==old.baseUrl.trimEnd('/')){"Connection changed"}
+                val next=store.connectionSettingsFor(provider.baseUrl)
+                val selected=next.copy(reasoning=storedEffort(next.baseUrl,next.model,next.reasoning))
+                val secret=store.apiKeyFor(provider.baseUrl)
+                store.saveSettings(selected)
+                main {
+                    settings=selected;key=secret;models=TookenCatalog.models(selected.baseUrl);catalogFromPreset=models.isNotEmpty()
+                    connectionBusy=false;contextNote="";usageNote="";reloadScopedMemory(force=true)
+                    if(page=="settings"||page=="connection"){
+                        if(secret.isBlank())openConnection() else openSettings()
+                    }
+                    if(secret.isNotBlank())refreshModels(null)
+                    toast(tr("Провайдер: ","Provider: ")+provider.label)
+                }
+            }catch(_:Exception){recoverConnectionAfterSaveFailure()}
+        }
+    }
+
     private fun openConnection(){
         if(localBusy())return
         hideIme();page="connection"
         val root=base()
         header(root,tr("API и ключ","API and key"),back=true,left={openSettings()})
         val (_,form)=screenBody(root)
+        form.addView(label(ModelProvider.display(settings.baseUrl),16f,colors.ink,medium()),ww())
         form.addView(label(tr("Укажи провайдера и проверь доступные модели.","Enter your provider and check available models."),13f,colors.muted),ww())
         space(form,14)
         val url=edit(settings.baseUrl,tr("Адрес API","API URL"),type=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
@@ -4716,7 +4778,7 @@ class MainActivity : Activity() {
         form.addView(keyRow,ww());space(form,7)
         val status=label(if(key.isBlank()) tr("Ключ будет храниться на устройстве.","The key will be stored on this device.") else tr("Оставь поле пустым, чтобы использовать сохранённый ключ.","Leave this field empty to use the saved key."),13f,colors.muted)
         val check=button(tr("Проверить и получить модели","Check and fetch models"),true) {
-            if(modelBusy){toast(tr("Проверка уже идёт","Check already running"));return@button}
+            if(modelBusy||connectionBusy){toast(tr("Проверка уже идёт","Check already running"));return@button}
             val base=validateBase(url.text.toString())
             if(base==null){status.text=tr("Укажи корректный HTTPS-адрес API без параметров.","Enter a valid HTTPS API URL without parameters.");return@button}
             val entered=keyInput.text.toString().trim()
@@ -4736,12 +4798,12 @@ class MainActivity : Activity() {
         if(key.isNotBlank()) form.addView(buttonLink(tr("Удалить сохранённый ключ","Delete saved key")){
             dialog().setTitle(tr("Удалить ключ с устройства?","Delete the key from this device?")).setMessage(tr("История чатов останется.","Chat history will remain."))
                 .setNegativeButton(tr("Отмена","Cancel"),null).setPositiveButton(tr("Удалить","Delete")){_,_->
-                    if(modelBusy){toast(tr("Дождись проверки","Wait for the connection check"));return@setPositiveButton}
+                    if(modelBusy||connectionBusy){toast(tr("Дождись проверки","Wait for the connection check"));return@setPositiveButton}
                     if(credentialMutationBlocked())return@setPositiveButton
-                    val oldBase=settings.baseUrl
+                    val oldBase=settings.baseUrl;connectionBusy=true
                     disk.execute {
-                        try { store.saveApiKeyFor(oldBase,""); main{key="";models=emptyList();if(page=="connection")openConnection()} }
-                        catch (_:Exception) {main{toast(tr("Не удалось удалить ключ","Could not delete the key"))}}
+                        try { store.saveApiKeyFor(oldBase,""); main{connectionBusy=false;if(settings.baseUrl==oldBase){key="";models=TookenCatalog.models(oldBase);catalogFromPreset=models.isNotEmpty();if(page=="connection")openConnection()}} }
+                        catch (_:Exception) {recoverConnectionAfterSaveFailure()}
                     }
                 }.show()
         },lp(-2,-2))
@@ -4753,7 +4815,7 @@ class MainActivity : Activity() {
         if(uri.scheme!="https"||uri.host.isNullOrBlank()||uri.userInfo!=null||uri.query!=null||uri.fragment!=null) null else trimmed
     } catch(_:Exception){null}
     private fun checkConnection(base:String,secret:String,status:TextView) {
-        if(modelBusy)return
+        if(modelBusy||connectionBusy)return
         val providerChanged=base!=settings.baseUrl.trimEnd('/')||secret!=key
         if(!providerChanged){
             status.text=tr("Проверяю подключение…","Checking connection…")
@@ -4766,7 +4828,6 @@ class MainActivity : Activity() {
         net.execute {
             try {
                 val list=ApiClient.listModels(ApiConfig(base,secret))
-                val chosen=list.firstOrNull()?.id.orEmpty()
                 main{
                     // A chat/Work/Arena could have started while model discovery was in
                     // flight. Never change its stored credentials on a stale preflight.
@@ -4774,18 +4835,23 @@ class MainActivity : Activity() {
                         modelBusy=false;connectionBusy=false;status.text=tr("Подключение используется. Ключ не изменён.","Connection is in use. Key not changed.")
                         return@main
                     }
-                    val updated=old.copy(baseUrl=base,model=chosen,reasoning=storedEffort(base,chosen,if(base==old.baseUrl.trimEnd('/')&&chosen==old.model)old.reasoning else ""))
                     disk.execute {
                         try {
+                            require(store.settings().baseUrl.trimEnd('/')==old.baseUrl.trimEnd('/')){"Connection changed"}
+                            val target=store.connectionSettingsFor(base)
+                            val preferred=target.model.takeIf{candidate->list.any{it.id==candidate}}
+                                ?:ModelProvider.forEndpoint(base)?.defaultModel?.takeIf{candidate->list.any{it.id==candidate}}
+                                ?:list.firstOrNull()?.id.orEmpty().ifBlank{target.model}
+                            val updated=target.copy(model=preferred,reasoning=storedEffort(base,preferred,if(preferred==target.model)target.reasoning else ""))
                             store.saveApiKeyFor(base,secret)
                             store.saveSettings(updated)
                             main{
-                                key=secret;models=list;settings=updated;modelBusy=false;connectionBusy=false
+                                key=secret;models=list;catalogFromPreset=false;settings=updated;modelBusy=false;connectionBusy=false;contextNote="";usageNote=""
                                 reloadScopedMemory(force=true)
                                 if(page=="connection")openConnection()
                                 toast(if(list.isEmpty()) tr("Ключ сохранён, список моделей пуст","Key saved, model list is empty") else tr("Доступно моделей: ","Available models: ")+list.size)
                             }
-                        } catch(_:Exception){main{modelBusy=false;connectionBusy=false;status.text=tr("Не удалось безопасно сохранить подключение.","Could not securely save the connection.")}}
+                        } catch(_:Exception){recoverConnectionAfterSaveFailure()}
                     }
                 }
             } catch(e:Exception) {main{modelBusy=false;connectionBusy=false;status.text=apiError(e)}}
@@ -4817,7 +4883,7 @@ class MainActivity : Activity() {
                 main {
                     modelBusy=false
                     if(settings.baseUrl==config.baseUrl&&key==config.apiKey){
-                        models=list
+                        models=list;catalogFromPreset=false
                         if(page=="chat")showContext()
                     }
                     report?.invoke(if(list.isEmpty())tr("Модели не найдены","No models found") else tr("Найдено: ","Found: ")+list.size)
@@ -4858,7 +4924,7 @@ class MainActivity : Activity() {
             clear.visibility=if(search.text.isNotEmpty())View.VISIBLE else View.GONE
             val filtered=models.filter{it.id.contains(query,true)||it.name.contains(query,true)}
                 .let{found->if(query.isBlank())found.sortedByDescending{it.id==settings.model} else found}
-            status.text=loadMessage?:when{modelBusy->tr("Загружаю модели…","Loading models…");query.isBlank()->tr("${models.size} моделей","${models.size} models");else->tr("Найдено: ${filtered.size}","Found: ${filtered.size}")}
+            status.text=loadMessage?:when{modelBusy->tr("Загружаю модели…","Loading models…");catalogFromPreset->tr("Каталог Tooken · не проверен через API","Tooken catalog · not API-verified");query.isBlank()->tr("${models.size} моделей","${models.size} models");else->tr("Найдено: ${filtered.size}","Found: ${filtered.size}")}
             val missingCurrent=settings.model.takeIf{it.isNotBlank()&&models.none{m->m.id==it}&&(query.isBlank()||it.contains(query,true))}
             missingCurrent?.let{id->list.addView(panelChoice(id,tr("Текущая · нет в полученном списке","Current · not in the received list"),true){select(id)},ww())}
             if(filtered.isEmpty()) list.addView(label(if(modelBusy)tr("Загружаю…","Loading…") else tr("Нет подходящих моделей","No matching models"),15f,colors.muted).apply{setPadding(0,dp(12),0,0)},ww())
@@ -5700,6 +5766,7 @@ class MainActivity : Activity() {
         // The user selected this factual tool by what they asked in the message.
         // Do not request provider access, send chat history or spend API tokens for it.
         if(directToolRequest(messages,consumeDraft)){prepareAndSend(c,messages,title,consumeDraft);return}
+        if(providerSwitchBusy())return
         val isolated=isolatedAgentAction(c,messages,consumeDraft)
         if(!isolated&&(!memoryReady||memoryChatId!=c.id||memoryScope!=c.projectId||memoryEndpoint!=settings.baseUrl)){reloadScopedMemory();toast(tr("Загружаю память чата","Loading chat memory"));return}
         if(key.isBlank()||settings.model.isBlank()){openSettings();return}
@@ -5707,10 +5774,14 @@ class MainActivity : Activity() {
         val previous=if(c.temporary)temporaryEndpointConsent[c.id]else getPreferences(MODE_PRIVATE).getString(providerScope(c.id),null)
         if(!isolated&&c.messages.isNotEmpty()&&previous!=target) {
             val host=try{URI(target).host}catch(_:Exception){"выбранному API"}
+            val approvedKey=key
             dialog().setTitle(tr("Отправить историю этому API?","Send history to this API?"))
                 .setMessage(if(c.temporary)tr("Сообщения этого временного чата уйдут на $host. Память не передаётся.","Messages in this temporary chat will go to $host. Memory will not be sent.")else
                     tr("Контекст этого чата, включая подходящие фрагменты вложений, инструкции и включённая память его проекта, будет отправлен на $host. Для запроса без старых сообщений создай новый чат.","Chat context, relevant attachment text, instructions and enabled project memory will be sent to $host. Create a new chat to send without previous messages."))
                 .setNegativeButton(tr("Отмена","Cancel"),null).setPositiveButton(tr("Отправить","Send")){_,_->
+                    if(settings.baseUrl.trimEnd('/')!=target||key!=approvedKey||connectionBusy){
+                        toast(tr("Подключение изменилось. Отправь запрос заново.","Connection changed. Send again."));return@setPositiveButton
+                    }
                     prepareAndSend(c,messages,title,consumeDraft)
                 }.show()
         } else prepareAndSend(c,messages,title,consumeDraft)

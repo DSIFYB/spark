@@ -25,7 +25,8 @@ data class ModelInfo(
     val supportsImages: Boolean? = null,
     val contextWindow: Int? = null,
     val reasoningEffortsDeclared: Boolean = reasoningEfforts.isNotEmpty(),
-    val supportsTools:Boolean?=null
+    val supportsTools:Boolean?=null,
+    val outputLimit:Int?=null
 )
 
 data class ApiImage(val mimeType: String, val bytes: ByteArray)
@@ -168,6 +169,7 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
             val models = json.optJSONArray("data") ?: json.optJSONArray("models")
                 ?: throw ApiException("Ответ /models не содержит списка моделей.")
             val seen = LinkedHashSet<String>()
+            val tooken=ModelProvider.forEndpoint(config.baseUrl)==ModelProvider.TOOKEN
             buildList {
                 for (i in 0 until models.length()) {
                     call.check()
@@ -185,11 +187,20 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
                         obj?.optJSONObject("effort")?.optJSONArray("supported_levels")
                     )
                     val reasoningDisabled = obj?.boolean("supports_reasoning") == false
-                        || caps?.boolean("supports_reasoning") == false || caps?.boolean("reasoning") == false
-                    val efforts = if (reasoningDisabled) emptyList() else reasoningEfforts(effortArrays)
-                    val effortsDeclared = efforts.isNotEmpty() || reasoningDisabled
+                        || caps?.boolean("supports_reasoning") == false || caps?.boolean("reasoning") == false || tooken&&reasoning?.boolean("supported")==false
+                    val variants=if(tooken)obj?.optJSONArray("variants") else null
+                    val variantEfforts=buildList{
+                        if(variants!=null)for(j in 0 until variants.length()){
+                            val variant=variants.optJSONObject(j)?:continue
+                            val mapping=variant.optJSONObject("body")?:continue
+                            val effort=ReasoningProfiles.normalize(mapping.string("reasoning_effort"))
+                            if(mapping.length()==1&&effort!=null&&variant.string("id")==effort)add(effort)
+                        }
+                    }
+                    val efforts = if (reasoningDisabled) emptyList() else (reasoningEfforts(effortArrays)+variantEfforts).distinct()
+                    val effortsDeclared = efforts.isNotEmpty() || reasoningDisabled || tooken&&(effortArrays.isNotEmpty()||variants!=null)
                     val modalities = obj?.optJSONArray("input_modalities")
-                        ?: caps?.optJSONArray("input_modalities")
+                        ?: caps?.optJSONArray("input_modalities") ?: (if(tooken)caps?.optJSONArray("input") else null)
                         ?: obj?.optJSONObject("modalities")?.optJSONArray("input")
                     val vision = obj?.boolean("supports_images") ?: caps?.boolean("supports_images")
                         ?: caps?.boolean("vision") ?: modalities?.let { values ->
@@ -198,8 +209,8 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
                             }
                         }
                     val contextWindow = obj?.count("context_window") ?: obj?.count("context_length")
-                        ?: caps?.count("context_window")
-                    add(ModelInfo(
+                        ?: caps?.count("context_window") ?: (if(tooken)obj?.optJSONObject("limit")?.count("context") else null)
+                    add(TookenCatalog.enrich(config.baseUrl,ModelInfo(
                         id,
                         obj?.string("display_name")?.ifBlank { null }
                             ?: obj?.string("name")?.ifBlank { null } ?: id,
@@ -209,8 +220,9 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
                         effortsDeclared,
                         obj?.boolean("supports_tools") ?: obj?.boolean("supports_tool_calling")
                             ?: caps?.boolean("supports_tools") ?: caps?.boolean("tool_calling")
-                            ?: caps?.boolean("function_calling")
-                    ))
+                            ?: caps?.boolean("function_calling") ?: (if(tooken)caps?.boolean("tools") else null),
+                        (if(tooken)obj?.count("output_limit") ?: obj?.optJSONObject("limit")?.count("output") else null)?.takeIf{it>0}
+                    )))
                 }
             }
         }

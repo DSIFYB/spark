@@ -7,6 +7,53 @@ enum class ReasoningSource { DEFAULT, DECLARED, PROFILE, EXPERIMENTAL }
 
 data class ReasoningChoice(val id: String, val label: String, val source: ReasoningSource)
 
+/** Built-in provider presets. The Tooken list is the owner's supplied
+ * configuration, not a live /models response or proof of upstream identity. */
+internal enum class ModelProvider(val label:String,val baseUrl:String,val defaultModel:String="") {
+    LACHUGA("Lachuga","https://lachuga.shop/api/llm/v1"),
+    TOOKEN("Tooken Club","https://tooken.club/v1","gpt-6.2-sol");
+    companion object {
+        fun forEndpoint(base:String):ModelProvider?=entries.firstOrNull{it.baseUrl==base.trim().trimEnd('/')}
+        fun display(base:String)=forEndpoint(base)?.label?:runCatching{URI(base).host.orEmpty()}.getOrDefault("").ifBlank{"Custom API"}
+    }
+}
+internal object TookenCatalog {
+    data class Profile(val id:String,val name:String,val efforts:List<String>,val output:Int=128000,
+        val temperature:Boolean?=null,val reasoning:Boolean=true)
+    private val regular=listOf("low","medium","high","xhigh","max")
+    private val withNone=listOf("none")+regular
+    private val deep=listOf("low","high","max")
+    val profiles=listOf(
+        Profile("gpt-6.3-astra","GPT-6.3 Astra",regular),
+        Profile("gpt-6.2-sol","GPT-6.2 Sol",regular),
+        Profile("gpt-6.1-terra","GPT-6.1 Terra",withNone),
+        Profile("gpt-6-luna","GPT-6 Luna",withNone.dropLast(1)),
+        Profile("claude-fable-5-2","Claude Fable 5.2",regular),
+        Profile("claude-opus-5-6","Claude Opus 5.6",regular,temperature=false),
+        Profile("claude-sonnet-5-6","Claude Sonnet 5.6",regular,temperature=false),
+        Profile("claude-haiku-5-5","Claude Haiku 5.5",withNone,temperature=false),
+        Profile("deepseek-v4.1-flash-1214","DeepSeek V4.1 Flash 1214",deep,131072),
+        Profile("deepseek/deepseek-v4.1-flash-1214-uncensored","DeepSeek V4.1 Flash 1214 Uncensored",deep),
+        Profile("deepseek-v4-pro","DeepSeek V4 Pro",emptyList()),
+        Profile("gemini-4-hydrogen","Gemini 4 Hydrogen",listOf("low","medium","high"),32768),
+        Profile("glm-5.3","GLM 5.3",emptyList()),
+        Profile("glm-5.3-flash","GLM 5.3 Flash",emptyList()),
+        Profile("kimi-k3.1-pro","Kimi K3.1 Pro",emptyList()),
+        Profile("minimax-m3.1-flash-preview","MiniMax M3.1 Flash Preview",emptyList(),32768,reasoning=false),
+        Profile("qwen3.8-flash","Qwen 3.8 Flash",emptyList(),131072)
+    )
+    private val byId=profiles.associateBy{it.id}
+    fun profile(base:String,id:String):Profile? = if(ModelProvider.forEndpoint(base)==ModelProvider.TOOKEN)byId[id.trim()] else null
+    // Advisory catalogue: do NOT assert that /models confirmed vision/native tools.
+    fun models(base:String):List<ModelInfo> = if(ModelProvider.forEndpoint(base)==ModelProvider.TOOKEN)
+        profiles.map{ModelInfo(it.id,it.name,contextWindow=1000000,outputLimit=it.output)} else emptyList()
+    fun enrich(base:String,model:ModelInfo):ModelInfo {
+        val p=profile(base,model.id)?:return model
+        return model.copy(name=if(model.name==model.id)p.name else model.name,
+            contextWindow=model.contextWindow?:1000000,outputLimit=model.outputLimit?:p.output)
+    }
+}
+
 /**
  * The selector never assumes a proxy forwards optional fields merely because upstream documents
  * them. PROFILE is advisory. Only DECLARED was advertised by this endpoint's /models response.
@@ -59,7 +106,9 @@ object ReasoningProfiles {
             add(ReasoningChoice("", label(""), ReasoningSource.DEFAULT))
             if (modelId.isEmpty() || endpoint == Endpoint.CLAUDE || endpoint == Endpoint.GEMINI_NATIVE) return@buildList
             val stated = model.reasoningEfforts.mapNotNull(::normalize).distinct()
-            val profile = profile(endpoint, modelId)
+            val tooken=TookenCatalog.profile(baseUrl,model.id)
+            if(tooken?.reasoning==false)return@buildList
+            val profile = tooken?.efforts ?: profile(endpoint, modelId)
             if (model.reasoningEffortsDeclared || stated.isNotEmpty()) {
                 for (id in stated) add(ReasoningChoice(id, label(id), ReasoningSource.DECLARED))
                 if (endpoint == Endpoint.DEEPSEEK && modelId in deepSeekModels && stated.isNotEmpty() && "none" !in stated) {
@@ -68,7 +117,7 @@ object ReasoningProfiles {
             } else {
                 for (id in profile) add(ReasoningChoice(id, label(id), ReasoningSource.PROFILE))
             }
-            if (experimental) {
+            if (experimental && tooken?.reasoning!=false && !(ModelProvider.forEndpoint(baseUrl)==ModelProvider.TOOKEN&&model.reasoningEffortsDeclared&&stated.isEmpty())) {
                 val present = mapTo(mutableSetOf()) { it.id }
                 for (id in experimentalValues) if (present.add(id)) {
                     add(ReasoningChoice(id, label(id), ReasoningSource.EXPERIMENTAL))
@@ -82,6 +131,7 @@ object ReasoningProfiles {
         val endpoint = endpoint(baseUrl)
         val id = modelId(model)
         val effort = normalize(selectedEffort)
+        if(TookenCatalog.profile(baseUrl,model)?.temperature==false)return false
         if ((endpoint == Endpoint.MOONSHOT || endpoint == Endpoint.LACHUGA) && id in fixedKimiModels) return false
         if ((endpoint == Endpoint.MINIMAX || endpoint == Endpoint.LACHUGA) && id in miniMaxModels) return false
         if (endpoint == Endpoint.OPENAI && id in openAiModels && effort != "none") return false
@@ -108,6 +158,8 @@ object ReasoningProfiles {
         if (endpoint == Endpoint.CLAUDE) {
             throw ApiException("Совместимый API Claude игнорирует уровень рассуждений. Выбери «По умолчанию».")
         }
+        if(TookenCatalog.profile(baseUrl,payload.optString("model"))?.reasoning==false)
+            throw ApiException("Выбранная модель Tooken не поддерживает уровень рассуждений. Выбери «По умолчанию».")
         payload.put("reasoning_effort", effort)
     }
 

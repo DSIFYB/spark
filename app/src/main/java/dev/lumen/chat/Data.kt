@@ -4,7 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
-import android.util.Base64
+import java.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -533,8 +533,59 @@ data class PreparedContext(
     val latestTruncated: Boolean = false
 )
 
+/** One atomic credential envelope. Legacy single-record ciphertext is copied
+ * byte-for-byte into v2 (same scope/AAD and keystore); no decrypt/re-encrypt of
+ * another provider, no silent fallback to it, and deletion is scope-specific. */
+internal object ScopedCredentials {
+    const val MAX_BYTES=4*1024*1024
+    private const val MAX_RECORDS=64
+    private fun validRecord(record:JSONObject,scope:String):Boolean = record.opt("scope")==scope&&
+        ((record.opt("iv") as? String)?.length?:0) in 1..128&&((record.opt("encrypted") as? String)?.length?:0) in 1..65536
+    private fun records(root:JSONObject?):JSONObject {
+        if(root==null)return JSONObject()
+        if(root.has("version")){
+            require(root.opt("version")==2&&root.length()==2){"Неизвестный формат ключей"}
+            val values=requireNotNull(root.optJSONObject("records"))
+            require(values.length()<=MAX_RECORDS){"Слишком много подключений"}
+            return JSONObject(values.toString())
+        }
+        val scope=(root.opt("scope") as? String)?.takeIf{it.isNotBlank()}?:throw IOException("Некорректная запись ключа")
+        require(root.length()==3&&validRecord(root,scope)){"Некорректная запись ключа"}
+        return JSONObject().put(scope,JSONObject(root.toString()))
+    }
+    fun get(root:JSONObject?,scope:String):JSONObject?=records(root).optJSONObject(scope)?.takeIf{validRecord(it,scope)}
+    fun update(root:JSONObject?,scope:String,record:JSONObject?):JSONObject {
+        val entries=records(root)
+        if(record==null)entries.remove(scope) else {
+            require(validRecord(record,scope)&&record.length()==3)
+            require(entries.has(scope)||entries.length()<MAX_RECORDS){"Слишком много подключений"}
+            entries.put(scope,record)
+        }
+        return JSONObject().put("version",2).put("records",entries)
+    }
+    fun encrypt(scope:String,value:String,key:SecretKey):JSONObject {
+        val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE,key)
+        cipher.updateAAD(scope.toByteArray(Charsets.UTF_8))
+        val bytes=cipher.doFinal(value.trim().toByteArray(Charsets.UTF_8))
+        return JSONObject().put("scope",scope).put("iv",Base64.getEncoder().encodeToString(cipher.iv))
+            .put("encrypted",Base64.getEncoder().encodeToString(bytes))
+    }
+    fun decrypt(record:JSONObject,scope:String,key:SecretKey):String {
+        require(record.optString("scope")==scope)
+        val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+        val iv=Base64.getDecoder().decode(record.getString("iv"))
+        val encrypted=Base64.getDecoder().decode(record.getString("encrypted"))
+        cipher.init(Cipher.DECRYPT_MODE,key,GCMParameterSpec(128,iv))
+        cipher.updateAAD(scope.toByteArray(Charsets.UTF_8))
+        return String(cipher.doFinal(encrypted),Charsets.UTF_8)
+    }
+}
+
 /** App-private, excluded from Android auto-backup. Call synchronous I/O from a background worker. */
-class ChatStore(context: Context) {
+class ChatStore private constructor(context: Context, private val keyOverride: ((Boolean)->SecretKey)?) {
+    constructor(context:Context):this(context,null)
+    internal constructor(context:Context,testKey:SecretKey):this(context,{testKey})
     private val dir = File(context.noBackupFilesDir, "lumen_local_v1")
     private val chats = File(dir, "chats")
     private val projects = File(dir, "projects")
@@ -561,7 +612,26 @@ class ChatStore(context: Context) {
         )
     }
 
+    /** Global UI settings remain global; connection choices follow their exact URL. */
+    fun connectionSettingsFor(baseUrl:String):ChatSettings = synchronized(lock){
+        val current=settings()
+        val target=scope(baseUrl)
+        if(scope(current.baseUrl)==target)return@synchronized current
+        val saved=read(settingsFile)?.optJSONObject("connectionChoices")?.optJSONObject(target)
+        current.copy(baseUrl=target,model=saved?.optString("model")?:ModelProvider.forEndpoint(target)?.defaultModel.orEmpty(),
+            reasoning=saved?.optString("reasoning").orEmpty(),
+            temperature=saved?.optDouble("temperature")?.takeIf{it.isFinite()&&it in 0.0..2.0})
+    }
     fun saveSettings(value: ChatSettings) = synchronized(lock) {
+        val previous=read(settingsFile)
+        val choices=previous?.optJSONObject("connectionChoices")?.let{JSONObject(it.toString())}?:JSONObject()
+        fun remember(base:String,model:String,reasoning:String,temp:Double?) {
+            if(base.isNotBlank())choices.put(scope(base),JSONObject().put("model",model).put("reasoning",reasoning)
+                .put("temperature",temp?.takeIf{it.isFinite()}?:JSONObject.NULL))
+        }
+        if(previous!=null&&scope(previous.optString("baseUrl",ChatSettings().baseUrl))!=scope(value.baseUrl))
+            remember(previous.optString("baseUrl",ChatSettings().baseUrl),previous.optString("model"),previous.optString("reasoning"),previous.optDouble("temperature").takeIf{it.isFinite()})
+        remember(value.baseUrl,value.model,value.reasoning,value.temperature)
         write(settingsFile, JSONObject().apply {
             put("baseUrl", value.baseUrl)
             put("model", value.model)
@@ -572,48 +642,41 @@ class ChatStore(context: Context) {
             put("temperature", value.temperature?.takeIf { it.isFinite() } ?: JSONObject.NULL)
             put("theme", value.theme)
             put("webSearchProvider", value.webSearchProvider.id)
+            put("connectionChoices",choices)
         })
     }
 
     /** The returned secret is scoped to the currently saved API URL. */
-    fun apiKey(): String = apiKeyFor(settings().baseUrl)
+    fun apiKey(): String = synchronized(lock){apiKeyFor(settings().baseUrl)}
 
     fun apiKeyFor(baseUrl: String): String = synchronized(lock) {
-        val o = read(keyFile) ?: return@synchronized ""
-        val scope = scope(baseUrl)
-        if (scope != o.optString("scope")) return@synchronized ""
+        val scope=scope(baseUrl)
         try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            val iv = Base64.decode(o.getString("iv"), Base64.NO_WRAP)
-            val encrypted = Base64.decode(o.getString("encrypted"), Base64.NO_WRAP)
-            cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128, iv))
-            cipher.updateAAD(scope.toByteArray(Charsets.UTF_8))
-            String(cipher.doFinal(encrypted), Charsets.UTF_8)
-        } catch (_: Exception) {
-            // An Android key invalidated by the platform can be restored by re-entering the secret.
-            ""
-        }
+            val record=ScopedCredentials.get(readCredentials(),scope)?:return@synchronized ""
+            ScopedCredentials.decrypt(record,scope,key(false))
+        }catch(_:Exception){""}
     }
 
-    /** Save the corresponding settings first, or pass the intended endpoint explicitly. */
-    fun saveApiKey(value: String) = saveApiKeyFor(settings().baseUrl, value)
+    /** Each endpoint gets its own encrypted record; writing another one never
+     * overwrites the first. Deleting the selected key keeps all sibling keys. */
+    fun saveApiKey(value: String) = synchronized(lock){saveApiKeyFor(settings().baseUrl, value)}
 
     fun saveApiKeyFor(baseUrl: String, value: String) = synchronized(lock) {
-        if (value.isBlank()) {
-            AtomicFile(keyFile).delete()
-            return@synchronized
-        }
-        require(value.length <= 8192) { "Ключ слишком длинный" }
-        val scope = scope(baseUrl)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key(true))
-        cipher.updateAAD(scope.toByteArray(Charsets.UTF_8))
-        val encrypted = cipher.doFinal(value.trim().toByteArray(Charsets.UTF_8))
-        write(keyFile, JSONObject().apply {
-            put("scope", scope)
-            put("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-            put("encrypted", Base64.encodeToString(encrypted, Base64.NO_WRAP))
-        })
+        require(value.length<=8192){"Ключ слишком длинный"}
+        val scope=scope(baseUrl)
+        require(scope.isNotBlank()){"Не указан адрес API"}
+        val old=readCredentials()
+        val record=if(value.isBlank())null else ScopedCredentials.encrypt(scope,value,key(true))
+        val updated=ScopedCredentials.update(old,scope,record)
+        require(updated.toString().toByteArray(Charsets.UTF_8).size<=ScopedCredentials.MAX_BYTES){"Хранилище ключей переполнено"}
+        write(keyFile,updated)
+    }
+
+    private fun readCredentials():JSONObject?=try{
+        JSONObject(String(ConfirmedFileCommit.readBounded(keyFile,ScopedCredentials.MAX_BYTES),Charsets.UTF_8))
+    }catch(e:FileNotFoundException){
+        if(keyFile.exists()||File(keyFile.path+".bak").exists())throw e
+        null
     }
 
     private fun localIds(directory: File): List<String> {
@@ -1319,6 +1382,7 @@ class ChatStore(context: Context) {
     }
 
     private fun key(create: Boolean): SecretKey {
+        keyOverride?.let{return it(create)}
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
         if (!create) throw IllegalStateException("Нет защищённого ключа")

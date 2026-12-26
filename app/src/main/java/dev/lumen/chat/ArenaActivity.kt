@@ -58,6 +58,7 @@ class ArenaActivity : Activity() {
     private var catalog: List<ModelInfo> = emptyList()
     private val selected = LinkedHashSet<String>()
     private var loadedCatalog = false
+    private var catalogEndpoint:String?=null
     private var catalogStatus = "Загружаю модели…"
     private var batch: ArenaBatch? = null
     private var round = 0L
@@ -86,6 +87,7 @@ class ArenaActivity : Activity() {
         // happens before the user can launch another explicit comparison.
         selected.addAll(ArenaUiState.restoreSelection(savedInstanceState?.getStringArrayList("arena_selected_models")))
         loadedCatalog = savedInstanceState?.getBoolean("arena_selection_initialized", false) ?: false
+        catalogEndpoint=savedInstanceState?.getString("arena_endpoint")
         // The app theme and key are read in the catalog worker, not by opening chats.
         applyTheme("system")
         buildScreen()
@@ -96,6 +98,7 @@ class ArenaActivity : Activity() {
         outState.putString("arena_prompt", if (::prompt.isInitialized) prompt.text.toString() else promptDraft)
         outState.putStringArrayList("arena_selected_models", ArrayList(ArenaUiState.restoreSelection(selected.toList())))
         outState.putBoolean("arena_selection_initialized", loadedCatalog)
+        outState.putString("arena_endpoint",catalogEndpoint)
         super.onSaveInstanceState(outState)
     }
 
@@ -250,7 +253,9 @@ class ArenaActivity : Activity() {
                 main {
                     if (catalogCall !== call) return@main
                     catalogCall = null
-                    // Selection is tied to the exact discovered catalog.
+                    // A shared model ID does not imply a shared provider or permission.
+                    if(catalogEndpoint!=settings.baseUrl||config!=null&&config!=cfg){selected.clear();loadedCatalog=false}
+                    catalogEndpoint=settings.baseUrl
                     val ids = list.map { it.id }.toSet()
                     selected.retainAll(ids)
                     if (!loadedCatalog && settings.model in ids && selected.isEmpty()) selected.add(settings.model)
@@ -384,11 +389,31 @@ class ArenaActivity : Activity() {
         if (batch != null || catalogCall != null || ids.size !in 2..3 || text.isBlank() || text.length > ARENA_MAX_PROMPT_CHARS) return
         android.app.AlertDialog.Builder(this, if (darkMode) android.R.style.Theme_Material_Dialog_Alert else android.R.style.Theme_Material_Light_Dialog_Alert)
             .setTitle(tr("Сравнить ${ids.size} модели?", "Compare ${ids.size} models?"))
-            .setMessage(tr("Один и тот же запрос будет отправлен в ${ids.size} отдельных потенциально платных вызовах. История чата и файлы не отправляются. Продолжить?", "The same prompt will be sent in ${ids.size} separate potentially billable calls. Chat history and files will not be sent. Continue?"))
+            .setMessage(tr("Провайдер: ${ModelProvider.display(cfg.baseUrl)}. Один и тот же запрос будет отправлен в ${ids.size} отдельных потенциально платных вызовах. История чата и файлы не отправляются. Продолжить?", "Provider: ${ModelProvider.display(cfg.baseUrl)}. The same prompt will be sent in ${ids.size} separate potentially billable calls. Chat history and files will not be sent. Continue?"))
             .setNegativeButton(tr("Отмена", "Cancel"), null)
             .setPositiveButton(tr("Сравнить", "Compare")) { _, _ ->
-                if (batch == null && config === cfg && selected.toList() == ids) startRound(cfg, ids, text)
+                if (batch == null && config === cfg && selected.toList() == ids) verifyCatalogAndStart(cfg, ids, text)
             }.show()
+    }
+
+    private fun verifyCatalogAndStart(cfg:ApiConfig,ids:List<String>,text:String){
+        if(catalogCall!=null||batch!=null)return
+        val guard=ApiCall();catalogCall=guard;controls()
+        catalogWorker.execute{
+            val current=runCatching{
+                val store=ChatStore(applicationContext);val settings=store.settings()
+                settings.baseUrl==cfg.baseUrl&&store.apiKeyFor(settings.baseUrl)==cfg.apiKey
+            }.getOrDefault(false)
+            main {
+                if(catalogCall!==guard)return@main
+                catalogCall=null
+                if(!current||config!==cfg){
+                    config=null;catalog=emptyList();selected.clear();loadedCatalog=false
+                    say(tr("Провайдер или ключ изменился. Обновляю каталог.","Provider or key changed. Refreshing the catalog."));loadCatalog()
+                }else if(batch==null&&selected.toList()==ids&&prompt.text.toString()==text)startRound(cfg,ids,text)
+                else controls()
+            }
+        }
     }
 
     private fun startRound(cfg: ApiConfig, ids: List<String>, text: String) {

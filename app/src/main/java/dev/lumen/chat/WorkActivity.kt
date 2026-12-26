@@ -107,9 +107,12 @@ internal class WorkController(private val host:Activity,private val attachConten
             try {
                 if(ready){
                     currentSettings?.let{applyReasoningSnapshot(it)}
-                    if(returning)disk.execute{
-                        val available=runCatching{chatStore.apiKey().isNotBlank()}.getOrDefault(false)
-                        main{hasKey=available}
+                    if(returning){
+                        val endpoint=settings.baseUrl;hasKey=false
+                        disk.execute{
+                            val available=runCatching{chatStore.apiKeyFor(endpoint).isNotBlank()}.getOrDefault(false)
+                            main{if(settings.baseUrl==endpoint&&hasKey!=available){hasKey=available;if(isVisible)render()}}
+                        }
                     }
                     paint()
                     val known=target!=null&&conversation(target)!=null
@@ -316,7 +319,8 @@ internal class WorkController(private val host:Activity,private val attachConten
                 WorkCoordinator.recover(applicationContext)
                 runCatching{repository.sweepUnreferencedWorkSources()}
                 val options=chatStore.settings()
-                val available=chatStore.apiKey().isNotBlank()
+                val endpoint=(suppliedSettings?:options).baseUrl
+                val available=chatStore.apiKeyFor(endpoint).isNotBlank()
                 val history=readHistory()
                 val restoredDraft=readComposeDraft()
                 main{
@@ -326,7 +330,7 @@ internal class WorkController(private val host:Activity,private val attachConten
                         drafts[draftId]=draftFiles
                     }
                     settings=suppliedSettings?:options;applyReasoningSnapshot(settings)
-                    hasKey=available;tasks=history.tasks;presentation=history.presentation;readError=historyWarning(history.unreadable);ready=true;paint()
+                    hasKey=available&&settings.baseUrl==endpoint;tasks=history.tasks;presentation=history.presentation;readError=historyWarning(history.unreadable);ready=true;paint()
                     val retry=coldExplicitTarget
                     coldExplicitTarget=null
                     val resolved=page!="detail"||resolveSelection()
