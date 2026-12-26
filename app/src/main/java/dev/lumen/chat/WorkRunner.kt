@@ -153,6 +153,9 @@ internal object WorkDeliverables {
     private val directNoun=Regex("""(?iu)^\s*(?:(?:мне|нам|готов[а-я]*|отдельн[а-я]*|нов[а-я]*|кратк\p{L}*|коротк\p{L}*|небольш\p{L}*|маленьк\p{L}*|несколько|один|два|две|три|четыре|a|an|the|me|some|one|two|three|four|separate|new|downloadable|short|brief|small|simple|[1-4])\s+){0,8}(?:файл\p{L}*|документ\p{L}*|files?|documents?)(?![\p{L}\p{M}\p{N}_])""")
     private val directPrefix=Regex("""(?iu)^\s*(?:(?:мне|нам|готов[а-я]*|отдельн[а-я]*|нов[а-я]*|кратк\p{L}*|коротк\p{L}*|небольш\p{L}*|маленьк\p{L}*|несколько|один|два|две|три|четыре|a|an|the|me|some|one|two|three|four|separate|new|downloadable|short|brief|small|simple|[1-4])\s+){0,8}$""")
     private val outputPrefix=Regex("""(?iu)(?:(?<![\p{L}\p{M}\p{N}_])(?:в|в\s+формате|формат\p{L}*|как|as|in|to|format)\s*[:=]?\s*)$""")
+    // Only the complete direct object before an explicit Word/PDF format.
+    // "…учебный документ о PDF / из PDF" names a topic/source, not a deliverable.
+    private val academicDoc=Regex("""(?iu)^\s+учебный\s+документ\s+$""")
     private val sourcePrefix=Regex("""(?iu)(?<![\p{L}\p{M}\p{N}_])(?:из|по|на\s+основе|с\s+использованием|используя|прочитанн\p{L}*|from|using|based\s+on|input|source)(?:\s+(?:файл\p{L}*|документ\p{L}*|данн\p{L}*|file|document|data))?\s*$""")
     private val nextFormat=Regex("""(?iu)^\s*(?:(?:[,/+&]|и(?![\p{L}\p{M}\p{N}_])|and(?![\p{L}\p{M}\p{N}_])|плюс(?![\p{L}\p{M}\p{N}_])|а\s+также(?![\p{L}\p{M}\p{N}_])|also(?![\p{L}\p{M}\p{N}_])|ещ[её](?![\p{L}\p{M}\p{N}_])|отдельно(?![\p{L}\p{M}\p{N}_])|заметк\p{L}*|пометк\p{L}*|файл\p{L}*|документ\p{L}*|notes?(?![\p{L}\p{M}\p{N}_])|files?(?![\p{L}\p{M}\p{N}_])|documents?(?![\p{L}\p{M}\p{N}_]))\s*){0,8}$""")
     private val filenameStem=Regex("""[\p{L}\p{M}\p{N}_-]{1,100}\.$""")
@@ -206,7 +209,8 @@ internal object WorkDeliverables {
                 val beforeName=filename?.let{before.substring(0,it.range.first)}?:before
                 if(sourcePrefix.containsMatchIn(before)||sourcePrefix.containsMatchIn(beforeName)||topicFormatPrefix.containsMatchIn(before))continue
                 if(ChatArtifactIntent.isInsideQuote(tail,hit.range.first)&&filename==null)continue
-                val direct=filename!=null||directPrefix.matches(before)||ChatArtifactIntent.isExplicitReportPrefix(before)||outputPrefix.containsMatchIn(before)||
+                val academic=(format==ArtifactFormat.DOCX||format==ArtifactFormat.PDF)&&academicDoc.matches(before)
+                val direct=academic||filename!=null||directPrefix.matches(before)||ChatArtifactIntent.isExplicitReportPrefix(before)||outputPrefix.containsMatchIn(before)||
                     (lastEnd>=0&&nextFormat.matches(tail.substring(lastEnd,hit.range.first)))||
                     (directNoun.containsMatchIn(tail)&&!sourcePrefix.containsMatchIn(before))
                 if(direct){

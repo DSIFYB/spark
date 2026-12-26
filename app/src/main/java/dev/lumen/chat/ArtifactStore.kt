@@ -24,7 +24,7 @@ enum class ArtifactFormat(val extension: String, val mime: String, val label: St
     CSV("csv", "text/csv", "CSV", "Только CSV с заголовком, запятыми и корректными кавычками."),
     JSON("json", "application/json", "JSON", "Только синтаксически корректный JSON, без пояснений и блока кода."),
     HTML("html", "text/html", "HTML", "Только исходный HTML, самодостаточный; не используй внешние ссылки или скрипты."),
-    DOCX("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Word · DOCX", DocumentStructure.GUIDANCE),
+    DOCX("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Word · DOCX", DocumentStructure.GUIDANCE+" "+DocxLayoutDirective.PROMPT),
     PDF("pdf", "application/pdf", "PDF", DocumentStructure.GUIDANCE);
 }
 
@@ -205,7 +205,7 @@ class ArtifactStore(context: Context) {
             var pageCount:Int?=null
             FileOutputStream(file).use { output ->
                 when(format){
-                    ArtifactFormat.DOCX->StructuredDocx.write(checkNotNull(plan),output,DocxLayoutDirective.decode(source).layout)
+                    ArtifactFormat.DOCX->StructuredDocx.write(checkNotNull(plan),output)
                     ArtifactFormat.PDF->{pageCount=StructuredPdf.write(checkNotNull(plan),output)}
                     else->ArtifactEncoding.write(format,source,output,workDocument)
                 }
@@ -265,7 +265,7 @@ object ArtifactEncoding {
         require(DocxLayoutDirective.validFor(format,source)){"Некорректные параметры оформления DOCX."}
         if(workDocument&&!WorkDocumentText.document(format))require(WorkDocumentText.validStored(format,source)){"Недопустимый текст файла Work"}
         when (format) {
-            ArtifactFormat.DOCX -> StructuredDocx.write(DocumentExportPlan.parse(format,source,workDocument),target,DocxLayoutDirective.decode(source).layout)
+            ArtifactFormat.DOCX -> StructuredDocx.write(DocumentExportPlan.parse(format,source,workDocument),target)
             ArtifactFormat.PDF -> {
                 if(workDocument)require(WorkDocumentText.validStored(format,source)){"Недопустимый текст файла Work"}
                 error("PDF записывается Android PdfDocument")
