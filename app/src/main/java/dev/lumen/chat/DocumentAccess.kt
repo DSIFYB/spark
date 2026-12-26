@@ -91,7 +91,7 @@ internal class DocumentAccess(context:Context,private val originalLoader:((ChatA
                 // unrelated paragraphs/pages.
                 val expanded=if(unit.searchSuffix.isEmpty())body else normalized(unit.text+unit.searchSuffix)
                 val match=candidates.firstNotNullOfOrNull{candidate->
-                    val at=findLiteral(expanded,candidate)
+                    val at=findLiteral(expanded,candidate,unit.leadingDigitJoined)
                     if(at>=0&&at<body.length)at to candidate.length else null
                 }
                 if(match!=null){
@@ -149,7 +149,8 @@ internal class DocumentAccess(context:Context,private val originalLoader:((ChatA
         fun scan(start:Int,end:Int,consume:(UnitText)->Boolean)
         override fun close(){}
     }
-    private data class UnitText(val number:Int,val text:String,val incomplete:Boolean=false,val searchSuffix:String="")
+    private data class UnitText(val number:Int,val text:String,val incomplete:Boolean=false,val searchSuffix:String="",
+                                val leadingDigitJoined:Boolean=false)
     private data class Segment(val text:String,val connectsToNext:Boolean=false)
     private class TextSource(kind:DocumentUnitKind,private val segments:List<Segment>,note:String):Source{
         override val info=DocumentAccessInfo(kind,segments.size,note)
@@ -162,7 +163,15 @@ internal class DocumentAccess(context:Context,private val originalLoader:((ChatA
                 check(!Thread.currentThread().isInterrupted){"Чтение документа остановлено"}
                 val segment=segments[unit-1]
                 val suffix=if(segment.connectsToNext)segments.getOrNull(unit)?.text.orEmpty()else ""
-                if(!consume(UnitText(unit,segment.text,searchSuffix=suffix)))break
+                // A logical split is not a numeric boundary, including when
+                // the requested search starts here. Check just adjacency in
+                // this exact parsed source; do not emit predecessor content.
+                val previous=segments.getOrNull(unit-2)
+                val leadingDigitJoined=previous?.connectsToNext==true&&
+                    previous.text.isNotEmpty()&&segment.text.isNotEmpty()&&
+                    Character.isDigit(Character.codePointBefore(previous.text,previous.text.length))&&
+                    Character.isDigit(Character.codePointAt(segment.text,0))
+                if(!consume(UnitText(unit,segment.text,searchSuffix=suffix,leadingDigitJoined=leadingDigitJoined)))break
             }
         }
     }
@@ -343,14 +352,16 @@ internal class DocumentAccess(context:Context,private val originalLoader:((ChatA
             }
             return variants.filter{it.isNotBlank()}
         }
-        private fun findLiteral(haystack:String,needle:String):Int {
+        private fun findLiteral(haystack:String,needle:String,leadingDigitJoined:Boolean):Int {
+            val startsDigit=Character.isDigit(Character.codePointAt(needle,0))
+            val endsDigit=Character.isDigit(Character.codePointBefore(needle,needle.length))
             var from=0
             while(from<haystack.length){
                 val at=haystack.indexOf(needle,from,ignoreCase=true)
                 if(at<0)return -1
                 val end=at+needle.length
-                val leftOkay=!needle.first().isDigit()||at==0||!haystack[at-1].isDigit()
-                val rightOkay=!needle.last().isDigit()||end==haystack.length||!haystack[end].isDigit()
+                val leftOkay=!startsDigit||if(at==0)!leadingDigitJoined else !Character.isDigit(Character.codePointBefore(haystack,at))
+                val rightOkay=!endsDigit||end==haystack.length||!Character.isDigit(Character.codePointAt(haystack,end))
                 if(leftOkay&&rightOkay)return at
                 from=at+1
             }
