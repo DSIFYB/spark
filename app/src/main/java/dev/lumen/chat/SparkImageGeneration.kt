@@ -83,6 +83,36 @@ internal object SparkImageIntent {
     private const val SUBJECT="""[\p{L}\p{M}][\p{L}\p{M} -]{0,62}"""
     private val quantityChange=Regex("""(?iu)^$PREFIX(?:(?:теперь[ ,]+)?(?:сделай(?:те)?[ ,]+(?:так[ ,]+)?(?:чтобы[ ,]+)?|пусть[ ,]+)(?:их|(?:этих|таких)\s+$SUBJECT)\s+(?:было|будет|стало)\s+$COUNT|(?:сделай(?:те)?|нарисуй(?:те)?)\s+(?:их\s+$COUNT|$COUNT\s+(?:этих|таких)(?:\s+$SUBJECT)?)|(?:добавь(?:те)?|убери(?:те)?)\s+(?:ещ[её]\s+$COUNT|$COUNT\s+(?:из них|таких(?:\s+$SUBJECT)?))|make\s+(?:there\s+be\s+)?$COUNT\s+(?:of them|like these))[ \t.!?…]*$""")
     private val visualChange=Regex("""(?iu)^$PREFIX(?:(?:сделай(?:те)?|измени(?:те)?|поменяй(?:те)?|замени(?:те)?)\s+(?:на\s+(?:картинке|изображении)\s+)?(?:фон|цвет|одежду|позу|освещение|стиль|композицию|выражение лица|(?:эту|ту)\s+картинку|(?:это|то)\s+изображение)(?![\p{L}\p{M}])\s+\S|(?:сделай(?:те)?[ ,]+(?:чтобы[ ,]+)?|пусть[ ,]+)(?:она|он|они)\s+(?:держ\p{L}*|сид\p{L}*|сто\p{L}*|смотр\p{L}*|нос\p{L}*)\b|(?:добавь(?:те)?|убери(?:те)?)\s+.{1,160}\s+(?:на|с|из)\s+(?:картинк\p{L}*|изображени\p{L}*)\b|(?:change|make)\s+(?:the\s+)?(?:background|color|lighting|style)\s+\S)""")
+    // A natural Russian polite request uses an infinitive, not the imperative
+    // expected by visualChange. Recognize it only with a visible target and a
+    // concrete change. Keep the actual user text intact for every scope check
+    // and the image prompt (no general modal/imperative rewrite).
+    private const val EDIT_MODAL="""(?:(?:пожалуйста[ \t,]+)?(?:(?:можешь|можете|можно|(?:не[ \t]+)?мог(?:ла|ли)?[ \t]+бы)[ \t,]+)?(?:мне[ \t,]+)?(?:пожалуйста[ \t,]+)?(?:теперь[ \t,]+)?)"""
+    private const val CURRENT_IMAGE_PREFIX="""(?:на[ \t]+(?:(?:этой|той|предыдущей|исходной|последней)[ \t]+(?:картинке|иллюстрации|фотографии)|(?:этом|том|предыдущем|исходном|последнем)[ \t]+изображении|картинке|изображении|фото)[ \t]+)?"""
+    private const val VISIBLE_PART="""(?:фон|одежду|позу|освещение|стиль|композицию|выражение лица|юбку|платье|рубашку|футболку|куртку|брюки|джинсы|шорты|шляпу|шапку|кепку|костюм|пальто|перчатки|обувь|ботинки|очки|платок)"""
+    private val politeAttribute=Regex("""(?iu)^$EDIT_MODAL(?:поменять|заменить|изменить|сделать|поменяй(?:те)?|замени(?:те)?|измени(?:те)?|сделай(?:те)?)[ \t]+$CURRENT_IMAGE_PREFIX(цвет|$VISIBLE_PART)(?![\p{L}\p{M}\p{N}_])""")
+    private val politeReplacement=Regex("""(?iu)(?:^|[ \t]+)(?:на|в)[ \t]+([\p{L}\p{M}\p{N}][^;\r\n]{0,160})$""")
+    private val politeAppearance=Regex("""(?iu)(?:^|[ \t]+)((?:(?:чуть|немного|более|намного)[ \t]+)?(?:бел|ч[её]рн|сер|красн|зел[её]н|син|голуб|ж[её]лт|оранжев|розов|фиолетов|лилов|бордов|бирюзов|коричнев|бежев|золотист|серебрист|прозрачн|пастельн|светл|темн|т[её]мн|ярк|мягк|контрастн|т[её]пл|холодн|реалист|мультяш|акварельн|ч[её]рно-бел|зимн|летн|крупн|меньш|больш)[\p{L}\p{M}-]*(?:,[ \t]*[^;\r\n]{1,120})?)$""")
+    private val colorObject=Regex("""(?iu)^(?!(?:с|со|в|во|на|для|у|без|по)(?![\p{L}\p{M}]))[\p{L}\p{M}-]{1,32}(?:[ \t]+[\p{L}\p{M}-]{1,32}){0,6}$""")
+    private val unclearAppearance=Regex("""(?iu)^(?:друг\p{L}*|ин\p{L}*|нов\p{L}*|необычн\p{L}*|люб\p{L}*|как-нибудь|по-другому|что-нибудь|какой-нибудь|что-то|какой-то|на твой вкус|как хочешь)[ \t,.!?…]*$""")
+    private val imageLocativeOnly=Regex("""(?iu)^(?:(?:этой|той|предыдущей|исходной|последней|этом|том|предыдущем|исходном|последнем)[ \t]+)?(?:картинке|изображении|иллюстрации|фотографии|фото)(?:[ \t,]+пожалуйста)?[ \t,.!?…]*$""")
+    private val nonImageAttribute=Regex("""(?iu)(?<![\p{L}\p{M}])(?:кнопк\p{L}*|ссылк\p{L}*|шрифт\p{L}*|курсор\p{L}*|темы|тем[ау]|статус\p{L}*|настроек|настройк\p{L}*|меню)(?![\p{L}\p{M}])""")
+    private fun politeVisualKind(raw:String):FollowupKind? {
+        val match=politeAttribute.find(raw)?:return null
+        val tail=raw.substring(match.range.last+1).trim().trimEnd(' ','.','!','?','…')
+        val color=match.groupValues[1].equals("цвет",true)
+        val replacement=politeReplacement.find(tail)?:politeAppearance.find(tail)
+        if(replacement==null)return if(raw.startsWith("сделай",true)||raw.startsWith("измени",true)||raw.startsWith("поменяй",true)||raw.startsWith("замени",true))null else FollowupKind.DESCRIPTION
+        val subject=tail.substring(0,replacement.range.first).trim()
+        // A bare 'change the color to X' lacks the object; 'color of the roof
+        // to green', 'make the jacket blue', and 'change the background to X'
+        // are concrete. Avoid a UI-setting request in an adjacent image chat.
+        if(color&&!colorObject.matches(subject))return FollowupKind.DESCRIPTION
+        if(nonImageAttribute.containsMatchIn(subject)&&!explicitImageReference.containsMatchIn(raw))return null
+        val value=replacement.groupValues[1].trim()
+        if(unclearAppearance.matches(value)||imageLocativeOnly.matches(value)||languageOnly.matches("на $value")||temporalOnly.matches("на $value"))return FollowupKind.DESCRIPTION
+        return FollowupKind.VARIANT
+    }
     private val pronounVisual=Regex("""(?iu)^$PREFIX(?:сделай(?:те)?|нарисуй(?:те)?)\s+(?:е[её]|его|их)\s+(?:в\s+.{1,60}(?:плать\p{L}*|футболк\p{L}*|костюм\p{L}*|одежд\p{L}*|шапк\p{L}*|очк\p{L}*|куртк\p{L}*|шляп\p{L}*|юбк\p{L}*|пижам\p{L}*|брюк\p{L}*)\b|(?:более\s+)?(?:светл\p{L}*|темн\p{L}*|ярк\p{L}*|светлее|темнее|ярче|реалист\p{L}*|мультяш\p{L}*|цветн\p{L}*|ч[её]рно-бел\p{L}*|крупнее|меньше|больше)\b)""")
     // Do not turn a second sentence, unrelated upload/share/search command,
     // or a generic nonvisual pronoun request into an extra image operation.
@@ -94,7 +124,7 @@ internal object SparkImageIntent {
     private val exactEdit=Regex("""(?iu)^$PREFIX(?:обрежь|кадрируй|поверни|crop|rotate)(?![\p{L}\p{M}])""")
     private val exactConstraint=Regex("""(?iu)(?:пиксел\p{L}*\s+в\s+пиксел\p{L}*|побитно|без\s+изменения\s+пиксел\p{L}*|pixel[- ]perfect|identical\s+pixels)""")
     private val preserveClause=Regex("""(?iu)^$PREFIX(?:оставь(?:те)?|сохрани(?:те)?|keep|leave)\s+(?:(?:вс[её]|остальн\p{L}*|сцену|композицию|лицо|лица|персонаж\p{L}*|ракурс|everything(?:\s+else)?|the\s+scene)\s+)?(?:так\s*же|как\s+(?:есть|было|на\s+(?:этой|той|предыдущей|исходной)\s+(?:картинке|иллюстрации|фотографии)|на\s+(?:этом|том|предыдущем|исходном)\s+изображении)|без\s+изменени\p{L}*|неизменн\p{L}*|the\s+same|unchanged)(?:\s+[\p{L}\p{M} -]{1,50})?(?:\s*,\s*(?:(?:но|только|кроме|but|except)\s+)?|\s+(?:но|только|кроме|but|except)\s+)(.+)$""")
-    private val explicitImageReference=Regex("""(?iu)(?:на\s+(?:этой|той|предыдущей|исходной)\s+(?:картинке|иллюстрации|фотографии)|на\s+(?:этом|том|предыдущем|исходном)\s+изображении)""")
+    private val explicitImageReference=Regex("""(?iu)(?:на\s+(?:этой|той|предыдущей|исходной|последней)\s+(?:картинке|иллюстрации|фотографии)|на\s+(?:этом|том|предыдущем|исходном|последнем)\s+изображении)""")
     private val explicitObjectChange=Regex("""(?iu)^$PREFIX(?:добавь(?:те)?|убери(?:те)?|замени(?:те)?|add|remove|replace)\s+[^;\r\n]{2,160}[.!?…]*$""")
     private val preserveOnly=Regex("""(?iu)^$PREFIX(?:(?:оставь(?:те)?|сохрани(?:те)?)\s+(?:вс[её]|остальн\p{L}*|лицо|лица|сцену|композицию|так\s*же|как есть)(?:\s+(?:так\s*же|как есть|без\s+изменени\p{L}*))?|не\s+(?:меняй|изменяй)\s+(?:лицо|остальное|ничего)(?:[, ]+кроме\s+\p{L}+)?)[ \t.!?…]*$""")
     private val contextWord=Regex("""(?iu)^(?:а\s+)?(?:теперь|потом|но|только|now|instead)\s+""")
@@ -115,12 +145,20 @@ internal object SparkImageIntent {
     private val nonVisualAction=Regex("""(?iu)(?<![\p{L}\p{M}])(?:оплати|купи|закажи|позвони|забронируй|перешли|отправь|публикуй|скачай|переведи|напиши|объясни|посчитай|найди|расскажи|ответь|выполни|запусти|сохрани\s+в|purchase|buy|pay|send|call|book|download|publish|translate|explain|calculate|search|execute)(?![\p{L}\p{M}])""")
     private val namedVisual=Regex("""(?iu)^(?:(?:пусть|чтобы)\s+)?(?:фон|освещение|цвет|одежда|поза|композиция|стиль|выражение лица)\s+(?:(?:был\p{L}*|буд\p{L}*|стан\p{L}*)\s+)?\S""")
     private val imageEdit=Regex("""(?iu)^$PREFIX(?:отредактируй(?:те)?|измени(?:те)?|переделай(?:те)?|edit|change)\s+(?:(?:эту|ту|это|то|исходн\p{L}*|предыдущ\p{L}*|the|this|previous|original)\s+)?$IMAGE(?![\p{L}\p{M}])(?:[\s,:—-]+(.+))?$""")
+    private val politeImageEdit=Regex("""(?iu)^$EDIT_MODAL(?:отредактировать|изменить|переделать)[ \t]+(?:(?:эту|ту|это|то|исходн\p{L}*|предыдущ\p{L}*|последн\p{L}*)[ \t]+)?$IMAGE(?![\p{L}\p{M}])(?:[\s,:—-]+(.+))?$""")
+    // Generic object infinitives require an explicit image referent. Within
+    // 'edit this image ...', the image itself supplies the referent.
+    private val politeObjectInImage=Regex("""(?iu)^$EDIT_MODAL(?:добавить|убрать|удалить|заменить)[ \t]+[^;\r\n]{2,160}[.!?…]*$""")
+    private val politeObjectReference=Regex("""(?iu)^$EDIT_MODAL(?:добавить|убрать|удалить|заменить)[ \t]+(?:.{1,140}[ \t]+(?:на|с|из)[ \t]+(?:(?:этой|той|предыдущей|исходной|последней|этом|том|предыдущем|исходном|последнем)[ \t]+)?(?:картинк\p{L}*|изображени\p{L}*|иллюстраци\p{L}*|фото\p{L}*)(?![\p{L}\p{M}])|(?:на|с|из)[ \t]+(?:(?:этой|той|предыдущей|исходной|последней|этом|том|предыдущем|исходном|последнем)[ \t]+)?(?:картинк\p{L}*|изображени\p{L}*|иллюстраци\p{L}*|фото\p{L}*)[ \t]+\S)""")
+    private val mixedInfinitive=Regex("""(?iu)(?<![\p{L}\p{M}])(?:оплатить|купить|заказать|позвонить|забронировать|переслать|отправить|послать|прислать|выгрузить|загрузить|выслать|разместить|выложить|поделиться|скачать|опубликовать|перевести|написать|объяснить|посчитать|найти|поискать|рассказать|ответить|выполнить|запустить|настроить|проверить|записать|сохранить[ \t]+(?:в|на)|без[ \t]+(?:генератор\p{L}*|генераци\p{L}*|нейросет\p{L}*|ии|api))(?![\p{L}\p{M}])|(?:\s+(?:и|затем|потом|после этого)[ \t]+(?:создать|сгенерировать|нарисовать|изобразить|показать)(?![\p{L}\p{M}]))""")
+    private const val IMAGE_REF_NOUN="""(?:картин(?:к|ок)\p{L}*|изображени\p{L}*|иллюстраци\p{L}*|фото\p{L}*|pictures?|images?|photos?)"""
+    private val otherImageReference=Regex("""(?iu)(?<![\p{L}\p{M}\p{N}_])(?:(?:перв\p{L}*|втор\p{L}*|треть\p{L}*|четв[её]рт\p{L}*|предпоследн\p{L}*|ранн\p{L}*|стар\p{L}*|обеих|обоих|обе|оба|всех|все|двух|две|два|тр[её]х|три|first|second|third|both|all|older|earlier|[0-9]{1,3}(?:-?(?:я|ю|й|ой|ом|ую))?)[ \t]+$IMAGE_REF_NOUN|$IMAGE_REF_NOUN[ \t]*(?:№|#|номер[ \t]+|number[ \t]+)[ \t]*[0-9]{1,3})(?![\p{L}\p{M}\p{N}_])""")
     private val countUnclear=Regex("""(?iu)^${PREFIX}ещ[её]\s+$COUNT(?:\s+таких)?[ \t.!?…]*$""")
-    private val unrelatedChange=Regex("""(?iu)(?<![\p{L}\p{M}])(?:сайт\p{L}*|приложени\p{L}*|файл\p{L}*|документ\p{L}*|код|текст\p{L}*|таблиц\p{L}*|расч[её]т\p{L}*|расписани\p{L}*|конспект\p{L}*|перевод\p{L}*|презентаци\p{L}*|рассказ\p{L}*|истори\p{L}*|переписк\p{L}*|почт\p{L}*|памят\p{L}*|контакт\p{L}*|письм\p{L}*|сообщени\p{L}*|настройк\p{L}*|чат\p{L}*|интерфейс\p{L}*|расписани\p{L}*|задач\p{L}*|напоминани\p{L}*|календар\p{L}*|будильник\p{L}*|таймер\p{L}*|событи\p{L}*|заметк\p{L}*|домашн\p{L}*|упражнени\p{L}*|заказ\p{L}*|рубл\p{L}*|доллар\p{L}*|стоимост\p{L}*|цена|pdf|docx|apk|website|app|document|spreadsheet|code|story)(?![\p{L}\p{M}])""")
+    private val unrelatedChange=Regex("""(?iu)(?<![\p{L}\p{M}])(?:сайт\p{L}*|приложени\p{L}*|файл\p{L}*|документ\p{L}*|код|текст\p{L}*|таблиц\p{L}*|расч[её]т\p{L}*|расписани\p{L}*|конспект\p{L}*|перевод\p{L}*|презентаци\p{L}*|рассказ\p{L}*|истори\p{L}*|переписк\p{L}*|почт\p{L}*|памят\p{L}*|контакт\p{L}*|письм\p{L}*|сообщени\p{L}*|настройк\p{L}*|чат\p{L}*|интерфейс\p{L}*|расписани\p{L}*|задач\p{L}*|напоминани\p{L}*|календар\p{L}*|будильник\p{L}*|таймер\p{L}*|событи\p{L}*|заметк\p{L}*|домашн\p{L}*|упражнени\p{L}*|заказ\p{L}*|рубл\p{L}*|доллар\p{L}*|стоимост\p{L}*|цена|pdf|docx|apk|website|app|document|spreadsheet|code|story|chat|interface|settings)(?![\p{L}\p{M}])""")
     private fun visualClause(raw:String):Boolean {
         val phrase=raw.trim()
         return quantityChange.matches(phrase)||visualChange.containsMatchIn(phrase)||pronounVisual.containsMatchIn(phrase)||
-            clothing.containsMatchIn(phrase)||namedVisual.containsMatchIn(phrase)||relativeSame.containsMatchIn(phrase)
+            clothing.containsMatchIn(phrase)||namedVisual.containsMatchIn(phrase)||relativeSame.containsMatchIn(phrase)||politeVisualKind(phrase)==FollowupKind.VARIANT
     }
     private fun coreKind(raw:String):FollowupKind? {
         if(exactEdit.containsMatchIn(raw))return FollowupKind.EXACT_EDIT
@@ -128,10 +166,11 @@ internal object SparkImageIntent {
             return if(visualClause(match.groupValues[1])||relativeClause.containsMatchIn(match.groupValues[1].trim())||
                 explicitObjectChange.matches(match.groupValues[1].trim()))FollowupKind.VARIANT else FollowupKind.DESCRIPTION
         }
-        imageEdit.find(raw)?.let{match->
+        (imageEdit.find(raw)?:politeImageEdit.find(raw))?.let{match->
             return if(visualClause(match.groupValues[1])||relativeClause.containsMatchIn(match.groupValues[1].trim())||
-                explicitObjectChange.matches(match.groupValues[1].trim()))FollowupKind.VARIANT else FollowupKind.DESCRIPTION
+                explicitObjectChange.matches(match.groupValues[1].trim())||politeObjectInImage.matches(match.groupValues[1].trim()))FollowupKind.VARIANT else FollowupKind.DESCRIPTION
         }
+        if(politeObjectReference.containsMatchIn(raw))return FollowupKind.VARIANT
         contextWord.find(raw)?.let{match->
             val change=raw.substring(match.range.last+1)
             if(visualClause(change)||relativeClause.containsMatchIn(change)&&
@@ -142,7 +181,7 @@ internal object SparkImageIntent {
             repeatVariant.matches(raw)||relativeSame.containsMatchIn(raw)||clothing.containsMatchIn(raw)||
             raw.startsWith("пусть",ignoreCase=true)&&relativeClause.containsMatchIn(raw))return FollowupKind.VARIANT
         if(preserveOnly.matches(raw)||unclearFollowup.matches(raw)||countUnclear.matches(raw))return FollowupKind.DESCRIPTION
-        return null
+        return politeVisualKind(raw)
     }
     /** Recognize explicit draw-with-context independently of the fresh-image
      * parser; a missing reference must never silently become new generation. */
@@ -159,13 +198,14 @@ internal object SparkImageIntent {
         if(raw.length !in 2..MAX_PROMPT_CHARS||raw.none{it.isLetterOrDigit()})return null
         val result=coreKind(raw)?:contextualDraw(raw)?:return null
         if(languageOnly.matches(raw)||temporalOnly.matches(raw)||deadlineOnly.containsMatchIn(raw))
-            return if(contextualDraw(raw)!=null||imageEdit.containsMatchIn(raw)||preserveClause.containsMatchIn(raw))FollowupKind.DESCRIPTION else null
+            return if(contextualDraw(raw)!=null||imageEdit.containsMatchIn(raw)||politeImageEdit.containsMatchIn(raw)||preserveClause.containsMatchIn(raw))FollowupKind.DESCRIPTION else null
         if(sensitive.containsMatchIn(raw))return FollowupKind.SECRET
         if(raw.any{it.isISOControl()||Character.getType(it)==Character.FORMAT.toInt()}||
             nonRaster.containsMatchIn(raw)||combined.containsMatchIn(raw)||mixedFollowup.containsMatchIn(raw.trimEnd(' ','.','!','?','…'))||
-            unsafe.containsMatchIn(raw)||deny.containsMatchIn(raw)||nonVisualAction.containsMatchIn(raw))return FollowupKind.MIXED
-        if(unrelatedChange.containsMatchIn(raw))return if(contextualDraw(raw)!=null||imageEdit.containsMatchIn(raw)||preserveClause.containsMatchIn(raw))FollowupKind.MIXED else null
+            unsafe.containsMatchIn(raw)||deny.containsMatchIn(raw)||nonVisualAction.containsMatchIn(raw)||mixedInfinitive.containsMatchIn(raw))return FollowupKind.MIXED
+        if(unrelatedChange.containsMatchIn(raw))return if(contextualDraw(raw)!=null||imageEdit.containsMatchIn(raw)||politeImageEdit.containsMatchIn(raw)||preserveClause.containsMatchIn(raw))FollowupKind.MIXED else null
         if(exactConstraint.containsMatchIn(raw))return FollowupKind.EXACT_EDIT
+        if(otherImageReference.containsMatchIn(raw))return FollowupKind.DESCRIPTION
         return result
     }
     private fun plainAnswer(answer:ChatMessage):Boolean = answer.generatedImage==null&&answer.chatArtifact==null&&
@@ -183,7 +223,7 @@ internal object SparkImageIntent {
     fun followup(owner:String,history:List<ChatMessage>,text:String):Followup? {
         val raw=text.trim()
         val kind=followupKind(raw)?:return null
-        val explicit=contextualDraw(raw)!=null||imageEdit.containsMatchIn(raw)||explicitImageReference.containsMatchIn(raw)
+        val explicit=contextualDraw(raw)!=null||imageEdit.containsMatchIn(raw)||politeImageEdit.containsMatchIn(raw)||explicitImageReference.containsMatchIn(raw)
         // Unlike an immediately adjacent image, crossing a receipt-less reply
         // requires a strong current deictic reference, not a generic color/pose.
         val strongReference=explicit||preserveClause.containsMatchIn(raw)||relativeSame.containsMatchIn(raw)
@@ -213,10 +253,14 @@ internal object SparkImageIntent {
                 // No permission to cross a different conversation or a lost image receipt.
                 if(target==null)return unresolved()
                 break
-            }else if(target==null&&!strongReference){
+            }else if(target==null&&!strongReference&&!(kind==FollowupKind.VARIANT&&old==raw)){
                 return Followup(null,null,if(kind==FollowupKind.SECRET)FollowupIssue.SECRET else FollowupIssue.DESCRIPTION)
             }
-            if(target==null)changes.add(old)
+            // A new explicit repeat of the *same* failed visual request can
+            // cross that adjacent plain answer; it must not reapply the same
+            // pending change twice or authorize another older edit. The worker
+            // still requires consumeDraft and an exact verified source PNG.
+            if(target==null&&old!=raw)changes.add(old)
             end-=2
         }
         val source=target?:return unresolved()
