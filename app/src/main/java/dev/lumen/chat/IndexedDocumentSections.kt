@@ -97,7 +97,7 @@ internal object IndexedDocumentSections {
         if(other.any{it.range.first>=first||!title.matches(it.value)}||other.size>(if(allowTitle)1 else 0))
             return invalid("В блоке разделов обнаружены лишние заголовки.")
         val pre=text.substring(0,first).trim()
-        val prefix=if(allowTitle&&format==ArtifactFormat.DOCX){
+        val prefix=if(allowTitle&&WorkDocumentText.document(format)){
             runCatching{DocxLayoutDirective.decode(text).bodyOffset}.getOrDefault(0)
         }else 0
         if(allowTitle){

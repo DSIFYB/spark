@@ -40,6 +40,7 @@ internal object CodingTerminal {
         find literal [path]      Find workspace paths by literal substring
         diff oldPath newPath     Compare two workspace text files; exit 0 means compared
         json path                Validate and format JSON without changing the file
+        check-web index.html     Check local CSS/JS bundling without execution
         js path.js               Run the local JavaScript subset
     """.trimIndent() + "\n"
 
@@ -124,6 +125,16 @@ internal object CodingTerminal {
                 }
                 "find" -> findFiles(workspace, args, check)
                 "diff" -> diff(workspace, args, check)
+                "check-web" -> {
+                    val file=path(args.singleOrNull()?:bad("Usage: check-web index.html"))
+                    val before=ProjectArchive.revision(workspace.list(check=check))
+                    val page=CodingPreview.bundle(workspace,file,check=check)
+                    if(before!=ProjectArchive.revision(workspace.list(check=check)))
+                        Result(stderr="Project changed during the check.\n",exitCode=1)
+                    else if(page.html.isBlank()||page.warnings.isNotEmpty())
+                        Result(stderr=page.warnings.ifEmpty{listOf("Empty page.")}.joinToString("\n",postfix="\n"),exitCode=1)
+                    else Result(stdout="Local preview bundle: ${page.html.toByteArray().size} bytes. Workspace SHA-256: $before. No JS or browser execution.\n")
+                }
                 "json" -> {
                     val file = path(args.singleOrNull() ?: bad("Usage: json path"))
                     JsonFormat(workspace.readText(file, check), check).run()

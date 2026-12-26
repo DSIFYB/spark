@@ -29,11 +29,11 @@ internal data class DocxLayout(
     val v2:Boolean=false,val font:String="Arial",val pointSize:Int?=null,val headingPt:Int?=null,val line:Int=288,
     val width:Int=11906,val height:Int=16838,val left:Int=1134,val right:Int=1134,
     val top:Int=1134,val bottom:Int=1134,val footer:String="right",val hideFirst:Boolean=false,
-    val indent:Int=if(firstLine125)709 else 0
+    val indent:Int=if(firstLine125)709 else 0,val numbered:Boolean=true
 )
 internal object DocxLayoutDirective {
     private const val PREFIX="[SPARK_DOCX_STYLE"
-    const val PROMPT="DOCX only: when exact layout is requested put this optional metadata on the FIRST line, selecting only requested key=value pairs: [SPARK_DOCX_STYLE v=2 paper=A4 font=TNR pt=14 heading_pt=16 line=1.5 margins_mm=30,15,20,20 first_mm=12.5 body=justify title=center footer=center cover=hide]. Margins order left,right,top,bottom (10..40 mm). Paper A4/Letter; font TNR/Arial/Calibri; pt 8..24, heading_pt 8..32 (H1); line 1/1.15/1.5/2; first_mm 0/5/10/12.5/15; footer left/center/right. cover=hide leaves the first physical page unnumbered, then 2,3... Use standalone [PAGE_BREAK] at actual section boundaries, including after a separate cover. No metadata in PDF or continuations. Never promise rendered page counts. Older form also accepted: [SPARK_DOCX_STYLE title=center body=justify first_line=1.25cm]."
+    const val PROMPT="DOCX only: when exact layout is requested put this optional metadata on the FIRST line, selecting only requested key=value pairs: [SPARK_DOCX_STYLE v=2 paper=A4 font=TNR pt=14 heading_pt=16 line=1.5 margins_mm=30,15,20,20 first_mm=12.5 body=justify title=center footer=center cover=hide]. Margins order left,right,top,bottom (10..40 mm). Paper A4/Letter; font TNR/Arial/Calibri; pt 8..24, heading_pt 8..32 (H1); line 1/1.15/1.5/2; first_mm 0/5/10/12.5/15; footer left/center/right. Add numbers=off to suppress all page numbers. cover=hide leaves the first physical page unnumbered, then 2,3... Use standalone [PAGE_BREAK] at actual section boundaries, including after a separate cover. No metadata in PDF or continuations. Never promise rendered page counts. Older form also accepted: [SPARK_DOCX_STYLE title=center body=justify first_line=1.25cm]."
     private val syntax=Regex("""^\[SPARK_DOCX_STYLE( title=center)?( body=justify)?( first_line=1\.25cm)?]$""")
     data class Decoded(val layout:DocxLayout,val body:String,val bodyOffset:Int)
     private fun reservedLine(value:String):Boolean{
@@ -42,7 +42,10 @@ internal object DocxLayoutDirective {
     }
     private fun hasReserved(source:String)=source.contains(PREFIX)&&source.lineSequence().any(::reservedLine)
     fun decode(source:String):Decoded{
-        if(!hasReserved(source))return Decoded(DocxLayout(),source,0)
+        if(!hasReserved(source)){
+            val (_,body)=PageStyle.split(source)
+            return Decoded(DocxLayout(),body,source.length-body.length)
+        }
         val end=source.indexOfAny(charArrayOf('\r','\n'))
         require(end>0){"Параметры DOCX требуют непустого текста документа."}
         require(end<=240){"Слишком длинная строка оформления DOCX."}
@@ -82,6 +85,7 @@ internal object DocxLayoutDirective {
                 "title"->if(v=="center")l.copy(titleCentered=true) else invalid()
                 "body"->if(v=="justify")l.copy(bodyJustified=true) else invalid()
                 "footer"->if(v in setOf("left","center","right"))l.copy(footer=v) else invalid()
+                "numbers"->if(v=="off")l.copy(numbered=false) else invalid()
                 "cover"->if(v=="hide")l.copy(hideFirst=true) else invalid()
                 else->invalid()
             }
@@ -89,7 +93,11 @@ internal object DocxLayoutDirective {
         return l
     }
     fun validFor(format:ArtifactFormat,source:String):Boolean=
-        if(format==ArtifactFormat.DOCX)runCatching{decode(source);true}.getOrDefault(false) else !hasReserved(source)
+        when(format){
+            ArtifactFormat.DOCX->runCatching{decode(source);PageStyle.split(source).first==null}.getOrDefault(false)
+            ArtifactFormat.PDF->!hasReserved(source)&&runCatching{PageStyle.split(source);true}.getOrDefault(false)
+            else->!hasReserved(source)
+        }
 }
 /** Bounded local document interpretation; never executes Markdown, TeX or HTML. */
 internal object DocumentStructure {
@@ -643,7 +651,9 @@ internal object StructuredDocx {
                         DocumentStructure.Block.PageBreak->append("""<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>""")
                     }
                 }
-                append("""<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/><w:pgSz w:w="${layout.width}" w:h="${layout.height}"/><w:pgMar w:top="${layout.top}" w:right="${layout.right}" w:bottom="${layout.bottom}" w:left="${layout.left}" w:header="567" w:footer="567" w:gutter="0"/>${if(layout.hideFirst)"<w:titlePg/>" else ""}</w:sectPr></w:body></w:document>""")
+                append("<w:sectPr>")
+                if(layout.numbered)append("""<w:footerReference w:type="default" r:id="rIdFooter"/>""")
+                append("""<w:pgSz w:w="${layout.width}" w:h="${layout.height}"/><w:pgMar w:top="${layout.top}" w:right="${layout.right}" w:bottom="${layout.bottom}" w:left="${layout.left}" w:header="567" w:footer="567" w:gutter="0"/>${if(layout.hideFirst)"<w:titlePg/>" else ""}</w:sectPr></w:body></w:document>""")
             }
             // Do not close this writer: the archive, not an individual ZIP
             // entry, owns the stream. All serialized text is validated UTF-8.

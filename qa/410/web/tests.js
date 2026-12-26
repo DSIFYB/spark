@@ -1,0 +1,10 @@
+const r=newRound();
+r.cards=[1,2,1,2,3,3,4,4];
+flip(r,0);flip(r,0);flip(r,-1);
+if(r.moves||r.open.length!==1)throw Error('duplicate');
+flip(r,1);flip(r,4);
+if(r.moves!==1||r.matched.length||r.open.length!==2)throw Error('mismatch');
+r.open=[];
+for(const i of [0,2,0,1,3,4,5,6,7])flip(r,i);
+if(r.moves!==5||r.matched.length!==8)throw Error('score');
+console.log('PASS logic');

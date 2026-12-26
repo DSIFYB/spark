@@ -25,7 +25,7 @@ enum class ArtifactFormat(val extension: String, val mime: String, val label: St
     JSON("json", "application/json", "JSON", "Только синтаксически корректный JSON, без пояснений и блока кода."),
     HTML("html", "text/html", "HTML", "Только исходный HTML, самодостаточный; не используй внешние ссылки или скрипты."),
     DOCX("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Word · DOCX", DocumentStructure.GUIDANCE+" "+DocxLayoutDirective.PROMPT),
-    PDF("pdf", "application/pdf", "PDF", DocumentStructure.GUIDANCE);
+    PDF("pdf", "application/pdf", "PDF", DocumentStructure.GUIDANCE+PageStyle.GUIDE);
 }
 
 data class SelectionSnapshot(val start: Int, val end: Int, val selected: String, val revision: Long, val hash: String)
@@ -179,7 +179,7 @@ internal object DocumentExportPlan {
         val normalized=WorkDocumentText.normalize(format,source)
         if(workDocument)require(normalized==source){"Недопустимый текст файла Work"}
         require(DocxLayoutDirective.validFor(format,normalized)){"Некорректные параметры оформления DOCX."}
-        return if(format==ArtifactFormat.DOCX)DocumentStructure.parseDocx(normalized) else DocumentStructure.parse(normalized)
+        return DocumentStructure.parseDocx(normalized)
     }
 }
 
@@ -206,7 +206,7 @@ class ArtifactStore(context: Context) {
             FileOutputStream(file).use { output ->
                 when(format){
                     ArtifactFormat.DOCX->StructuredDocx.write(checkNotNull(plan),output)
-                    ArtifactFormat.PDF->{pageCount=StructuredPdf.write(checkNotNull(plan),output)}
+                    ArtifactFormat.PDF->{pageCount=StructuredPdf.write(checkNotNull(plan),output,PageStyle.split(source).first)}
                     else->ArtifactEncoding.write(format,source,output,workDocument)
                 }
             }
@@ -403,15 +403,10 @@ private class StrictJson(private val input: String) {
 private object StructuredPdf {
     private const val WIDTH=595
     private const val HEIGHT=842
-    private const val MARGIN=49
-    private const val CONTENT=WIDTH-MARGIN*2
-    private const val BOTTOM=HEIGHT-MARGIN-14
-    private const val USABLE=BOTTOM-MARGIN
-
-    fun write(doc:DocumentStructure.Parsed,target:OutputStream):Int{
+    fun write(doc:DocumentStructure.Parsed,target:OutputStream,style:PageStyle?):Int{
         val document=PdfDocument()
         try{
-            val renderer=Renderer(document)
+            val renderer=Renderer(document,style)
             try{
                 for((index,block) in doc.blocks.withIndex()){
                     check(!Thread.currentThread().isInterrupted){"Экспорт остановлен"}
@@ -427,7 +422,13 @@ private object StructuredPdf {
         }finally{document.close()}
     }
 
-    private class Renderer(private val document:PdfDocument){
+    private class Renderer(private val document:PdfDocument,private val pageStyle:PageStyle?){
+        private val MARGIN=pageStyle?.let{(it.marginTwips+10)/20}?:49
+        private val CONTENT=WIDTH-MARGIN*2
+        private val BOTTOM=HEIGHT-MARGIN-14
+        private val USABLE=BOTTOM-MARGIN
+        private val family=when(pageStyle?.font){"serif"->"serif";"mono"->"monospace";else->"sans-serif"}
+        private val bodySize=pageStyle?.points?.toFloat()?:11f
         private var page:PdfDocument.Page?=null
         private var number=0
         private var y=MARGIN
@@ -438,13 +439,13 @@ private object StructuredPdf {
             color=Color.rgb(194,199,203);style=Paint.Style.STROKE;strokeWidth=0.45f
         }
         private val header=Paint(Paint.ANTI_ALIAS_FLAG).apply{color=Color.rgb(241,242,243)}
-        private val sans=Typeface.create("sans-serif",Typeface.NORMAL)
-        private val bold=Typeface.create("sans-serif",Typeface.BOLD)
+        private val sans=Typeface.create(family,Typeface.NORMAL)
+        private val bold=Typeface.create(family,Typeface.BOLD)
         private val mono=Typeface.create("monospace",Typeface.NORMAL)
 
         fun finishPage(){
             val p=page?:return
-            p.canvas.drawText(number.toString(),(WIDTH-MARGIN).toFloat(),(HEIGHT-MARGIN/2).toFloat(),footer)
+            if(pageStyle?.numbered!=false)p.canvas.drawText(number.toString(),(WIDTH-MARGIN).toFloat(),(HEIGHT-MARGIN/2).toFloat(),footer)
             document.finishPage(p);page=null;y=MARGIN
         }
         private fun canvas():Canvas{
@@ -471,7 +472,7 @@ private object StructuredPdf {
             }
             return StaticLayout.Builder.obtain(text,0,text.length,paint,width.coerceAtLeast(1))
                 .setAlignment(alignment)
-                .setIncludePad(false).setLineSpacing(2f,1f)
+                .setIncludePad(false).setLineSpacing(if(pageStyle==null)2f else 0f,(pageStyle?.spacing?:100)/100f)
                 .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY).build()
         }
         private fun fit(layout:StaticLayout,start:Int,height:Int):Int{
@@ -498,7 +499,7 @@ private object StructuredPdf {
             }
             val heading=p.style=="Title"||p.style.startsWith("Heading")
             val size=when(p.style){
-                "Title"->21f;"Heading1"->16f;"Heading2"->14f;"Heading3"->12f;"Code"->10f;else->11f
+                "Title"->21f;"Heading1"->16f;"Heading2"->14f;"Heading3"->12f;"Code"->10f;else->bodySize
             }
             val leading=if(heading&&y>MARGIN)10 else 0
             val trailing=when{p.style=="Code"->1;heading->7;p.displayMath->8;p.listId!=0->3;else->6}
@@ -514,7 +515,7 @@ private object StructuredPdf {
                 check(end>first){"Строка не помещается на странице PDF"}
                 if(first==0&&p.listId!=0){
                     val label=p.ordinal?.let{"$it."}?:"•"
-                    val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{textSize=11f;typeface=sans;color=Color.rgb(35,35,35)}
+                    val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply{textSize=bodySize;typeface=sans;color=Color.rgb(35,35,35)}
                     c.drawText(label,MARGIN.toFloat(),(y+body.getLineBaseline(0)).toFloat(),paint)
                 }
                 portion(body,first,end,MARGIN+indent,y,CONTENT-indent)

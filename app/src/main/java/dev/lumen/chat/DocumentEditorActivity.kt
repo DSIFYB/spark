@@ -159,6 +159,85 @@ class DocumentEditorActivity:Activity(){
             }
         }
     }
+    private fun pageOptions(){
+        if(!editable()||proposal!=null){toast(tr("Сначала заверши правку.","Finish the edit first."));return}
+        val original=text()
+        val version=parent
+        val word=source?.format==ArtifactFormat.DOCX
+        val decoded=runCatching{DocxLayoutDirective.decode(original)}.getOrElse{
+            toast(tr("Проверь параметры в исходном тексте.","Check the source formatting."));return
+        }
+        val body=decoded.body
+        val layout=decoded.layout
+        val page=if(word)PageStyle() else PageStyle.split(original).first?:PageStyle()
+        val form=col().apply{setPadding(dp(20),dp(8),dp(20),dp(8))}
+        fun field(title:String,items:List<String>,index:Int):android.widget.Spinner{
+            form.addView(label(title,13f,muted),ww())
+            return android.widget.Spinner(this).apply{
+                adapter=android.widget.ArrayAdapter(this@DocumentEditorActivity,android.R.layout.simple_spinner_dropdown_item,items)
+                setSelection(index)
+                form.addView(this,LinearLayout.LayoutParams(-1,dp(48)))
+            }
+        }
+        val fonts=if(word)listOf("Arial","Times New Roman","Calibri") else listOf("Sans Serif","Serif","Monospace")
+        val font=field(tr("Шрифт","Font"),fonts,if(word)fonts.indexOf(layout.font) else PageStyle.fonts.indexOf(page.font))
+        val sizes=if(word)8..24 else 10..16
+        val size=field(tr("Основной текст","Body text"),sizes.map{"$it pt"},(layout.pointSize?:page.points)-sizes.first)
+        val heading=if(word)field(tr("Заголовок","Heading"),(8..32).map{"$it pt"},(layout.headingPt?:16)-8) else null
+        val marginChoices=if(word)(10..40).toList() else PageStyle.margins
+        fun margin(label:String,twips:Int)=field(label,marginChoices.map{"$it "+tr("мм","mm")},
+            marginChoices.indexOf(if(word)(twips*254+7200)/14400 else page.margin))
+        val fields=if(word)listOf(margin(tr("Слева","Left"),layout.left),margin(tr("Справа","Right"),layout.right),
+            margin(tr("Сверху","Top"),layout.top),margin(tr("Снизу","Bottom"),layout.bottom))
+            else listOf(margin(tr("Поля со всех сторон","All margins"),0))
+        val lines=field(tr("Межстрочный интервал","Line spacing"),PageStyle.intervals.map{"$it%"},
+            PageStyle.intervals.indexOf(if(word)layout.line*100/240 else page.spacing))
+        val alignments=listOf("left","center","right")
+        val footer=if(word)field(tr("Номер страницы","Page number"),listOf(tr("Слева","Left"),tr("По центру","Center"),tr("Справа","Right")),alignments.indexOf(layout.footer)) else null
+        val numbers=android.widget.CheckBox(this).apply{
+            text=tr("Номера страниц","Page numbers");setTextColor(ink);isChecked=if(word)layout.numbered else page.numbered
+        }
+        form.addView(numbers,ww())
+        val hideCover=android.widget.CheckBox(this).apply{
+            text=tr("Без номера на титульном листе","Hide first page number");setTextColor(ink);isChecked=layout.hideFirst
+        }
+        if(word)form.addView(hideCover,ww())
+        form.addView(label(tr("Оформление применяется при экспорте. Предпросмотр приблизительный.","Applied at export. Preview is approximate."),12f,muted),ww())
+        fun change(header:String){
+            if(!editable()||parent!=version||text()!=original)return
+            val value=header+body
+            if(value==original)return
+            if(value.length>WorkDocumentText.MAX_DOCUMENT_CHARS){toast(tr("Превышен лимит текста.","Text limit exceeded."));return}
+            editor.text.replace(0,original.length-body.length,header)
+        }
+        alert().setTitle(tr("Оформление","Page style")).setView(ScrollView(this).apply{addView(form)})
+            .setNegativeButton(tr("Отмена","Cancel"),null)
+            .setNeutralButton(tr("Сбросить","Reset")){_,_->change("")}
+            .setPositiveButton(tr("Применить","Apply")){_,_->
+                val pt=sizes.first+size.selectedItemPosition
+                val margins=fields.map{marginChoices[it.selectedItemPosition]}
+                val spacing=PageStyle.intervals[lines.selectedItemPosition]
+                if(!word){
+                    change(PageStyle(PageStyle.fonts[font.selectedItemPosition],pt,margins.single(),spacing,numbers.isChecked).header())
+                }else{
+                    val face=listOf("Arial","TNR","Calibri")[font.selectedItemPosition]
+                    val indent=mapOf(0 to "0",283 to "5",567 to "10",709 to "12.5",850 to "15").getValue(layout.indent)
+                    change(buildString{
+                        append("[SPARK_DOCX_STYLE v=2 paper="+if(layout.width==12240)"Letter" else "A4")
+                        append(" font=$face pt=$pt heading_pt=${8+heading!!.selectedItemPosition}")
+                        if(spacing!=120)append(" line="+mapOf(100 to "1",115 to "1.15",150 to "1.5",200 to "2").getValue(spacing))
+                        append(" margins_mm="+margins.joinToString(",")+" first_mm="+indent)
+                        if(layout.bodyJustified)append(" body=justify")
+                        if(layout.titleCentered)append(" title=center")
+                        append(" footer="+alignments[footer!!.selectedItemPosition])
+                        if(!numbers.isChecked)append(" numbers=off")
+                        if(hideCover.isChecked)append(" cover=hide")
+                        append("]\n")
+                    })
+                }
+            }.show()
+    }
+
     private fun build(){
         root=col().apply{setBackgroundColor(bg);setPadding(dp(12),dp(2),dp(12),dp(6));isFocusableInTouchMode=true}
         val palette=SparkVisualStyle.palette(this,dark)
@@ -173,7 +252,9 @@ class DocumentEditorActivity:Activity(){
         viewTab=action(tr("Документ","Document")){switchMode(true)}
         editTab=action(tr("Текст","Text")){switchMode(false)}
         tabs.addView(viewTab,LinearLayout.LayoutParams(0,-2,1f));tabs.addView(View(this),LinearLayout.LayoutParams(dp(5),1))
-        tabs.addView(editTab,LinearLayout.LayoutParams(0,-2,1f));root.addView(tabs,ww());gap(root,5)
+        tabs.addView(editTab,LinearLayout.LayoutParams(0,-2,1f))
+        tabs.addView(action("Aa"){pageOptions()}.apply{contentDescription=tr("Оформление страницы","Page style")},LinearLayout.LayoutParams(dp(54),-2))
+        root.addView(tabs,ww());gap(root,5)
         editor=EditText(this).apply{
             setTextColor(ink);setHintTextColor(muted);typeface=Typeface.create(type,Typeface.NORMAL);textSize=14f
             inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -248,7 +329,7 @@ class DocumentEditorActivity:Activity(){
         if(!previewMode||source==null||history==null||dead)return
         previewJob?.cancel(true)
         val request=++previewEpoch
-        val raw=text();val stamp=revision;val selectedVersion=parent;val docx=source?.format==ArtifactFormat.DOCX
+        val raw=text();val stamp=revision;val selectedVersion=parent;val format=source?.format?:return
         val paperWidth=minOf((root.width.takeIf{it>0}?:resources.displayMetrics.widthPixels)-dp(24),dp(560)).coerceAtLeast(dp(180))
         val contentWidth=(paperWidth-dp(32)).coerceAtLeast(dp(120))
         // In the same immutable revision, reflow around the actual visible
@@ -258,7 +339,8 @@ class DocumentEditorActivity:Activity(){
         val metrics=android.util.DisplayMetrics().apply{setTo(resources.displayMetrics)}
         previewJob=previewWorker.submit{
             val result=runCatching {
-                val parsed=if(docx)DocumentStructure.parseDocx(raw,withSourceSlices=true) else DocumentStructure.parse(raw,withSourceSlices=true)
+                require(DocxLayoutDirective.validFor(format,raw))
+                val parsed=DocumentStructure.parseDocx(raw,withSourceSlices=true)
                 val plan=DocumentPreview.plan(parsed,paperWidth,contentWidth,height,metrics,type,dark)
                 val anchoredPage=reflowAnchor?.let{anchor->
                     DocumentPreviewViewport.pageContaining(plan.pages.asSequence().map{page->page.pieces.flatMap{piece->
@@ -680,7 +762,7 @@ class DocumentEditorActivity:Activity(){
         val base=parent;busy=true;setStatus(tr("Сохраняю новую версию…","Saving new version…"));val app=applicationContext
         worker.execute{
             val result=runCatching{
-                if(s.format==ArtifactFormat.DOCX)DocumentStructure.parseDocx(value) else DocumentStructure.parse(value)
+                DocumentExportPlan.parse(s.format,value,true)
                 DocumentVersionStore(app).append(s,h,base,value,kind,verifySource={DocumentSourceResolver.resolve(app,origin)==s})?:error("Конфликт версий")
             }
             main{

@@ -301,7 +301,7 @@ internal object ChatArtifact {
         val current=messages.lastOrNull()?.takeIf{it.role=="user"}?:return messages
         fun guidance(format:ArtifactFormat)=when(format){
             ArtifactFormat.DOCX -> DocumentStructure.GUIDANCE+" "+DocxLayoutDirective.PROMPT
-            ArtifactFormat.PDF -> DocumentStructure.GUIDANCE
+            ArtifactFormat.PDF -> DocumentStructure.GUIDANCE+PageStyle.GUIDE
             ArtifactFormat.CSV -> "Return comma-separated data with a header and correct quoting, no spreadsheet formulas or external references."
             ArtifactFormat.HTML -> "Return a self-contained static HTML document, no scripts, event handlers, forms, external links/resources, embedded executable content."
             ArtifactFormat.JSON -> "Return syntactically valid JSON as the content string, no markdown."

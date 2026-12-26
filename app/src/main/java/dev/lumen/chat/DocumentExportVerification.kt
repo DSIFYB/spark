@@ -155,7 +155,7 @@ internal object DocumentExportVerification {
                     parent=="sectPr" && n=="pgSz"->{once(n);attr("w",l.width);attr("h",l.height)}
                     parent=="sectPr" && n=="pgMar"->{once(n);attr("top",l.top);attr("bottom",l.bottom);attr("left",l.left);attr("right",l.right)}
                     parent=="sectPr" && n=="titlePg"->{once(n);expect(l.hideFirst&&w("val") in listOf(null,"1","true","on"))}
-                    parent=="sectPr" && n=="footerReference"->{once(n);attr("type","default");expect(a.getValue(rel,"id")=="rIdFooter")}
+                    parent=="sectPr" && n=="footerReference"->{expect(l.numbered);once(n);attr("type","default");expect(a.getValue(rel,"id")=="rIdFooter")}
                     parent=="tblPr"&&n=="tblW"->{expect(widths!=null&&!widthSeen);widthSeen=true;attr("w",l.width-l.left-l.right);attr("type","dxa")}
                     parent=="tbl"&&n=="tblGrid"->{expect(widths!=null&&!gridSeen);gridSeen=true}
                     parent=="tblGrid"&&n=="gridCol"->{val cols=checkNotNull(widths);expect(gridIndex<cols.size);attr("w",cols[gridIndex++])}
@@ -208,7 +208,7 @@ internal object DocumentExportVerification {
         }
         fun finish(){
             val required=when(part){
-                MAIN->{expect(!blocks.hasNext());setOf("sect","pgSz","pgMar","footerReference")+if(l.hideFirst)setOf("titlePg")else emptySet()}
+                MAIN->{expect(!blocks.hasNext());setOf("sect","pgSz","pgMar")+(if(l.numbered)setOf("footerReference") else emptySet())+if(l.hideFirst)setOf("titlePg")else emptySet()}
                 "word/styles.xml"->setOf("face","size","line","h1","alignment")
                 "word/footer1.xml"->setOf("footerStyle","instr","field:begin","field:separate","field:end")
                 "word/_rels/document.xml.rels"->setOf("footerRel")
