@@ -23,5 +23,6 @@ internal fun sameChatLineage(a:List<ChatMessage>, b:List<ChatMessage>):Boolean =
         val x=a[i];val y=b[i]
         x.id==y.id&&x.role==y.role&&x.text==y.text&&
             x.attachments==y.attachments&&x.timerReceipt==y.timerReceipt&&x.generatedImage==y.generatedImage&&
-            x.weatherCard==y.weatherCard&&x.awaitingWeatherCity==y.awaitingWeatherCity&&x.weatherSchedulePending==y.weatherSchedulePending
+            x.weatherCard==y.weatherCard&&x.awaitingWeatherCity==y.awaitingWeatherCity&&x.weatherSchedulePending==y.weatherSchedulePending&&
+            x.explicitImageRequest==y.explicitImageRequest&&x.imageReceiptUnavailable==y.imageReceiptUnavailable
     }

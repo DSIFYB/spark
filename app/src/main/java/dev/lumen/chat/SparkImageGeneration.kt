@@ -208,7 +208,28 @@ internal object SparkImageIntent {
         if(otherImageReference.containsMatchIn(raw))return FollowupKind.DESCRIPTION
         return result
     }
-    private fun plainAnswer(answer:ChatMessage):Boolean = answer.generatedImage==null&&answer.chatArtifact==null&&
+    /** A visible Image switch supplies positive authorization, so arbitrary
+     * visual descriptions need no trigger grammar. Only negative constraints
+     * on secrets, external/file actions, unsafe refs and exact pixel edits. */
+    private val explicitExternal=Regex("""(?iu)(?:^|[,.!?;\r\n][ \t]*|\s+(?:и|and|then|затем|потом|после этого)[ \t]+)(?:(?:можешь|можете|можно|пожалуйста|can you|could you|please)[ \t,]+)?(?:перешли|отправь|пошли|переслать|отправить|послать|выгрузи|выгрузить|загрузить|загрузи|скачай|скачать|опубликуй|опубликовать|публикуй|поделиться|поделись|выложить|выложи|сохранить[ \t]+(?:в|на)|сохрани[ \t]+(?:в|на)|оплати|оплатить|купи|купить|закажи|заказать|позвони|позвонить|забронируй|забронировать|найди|найти|поискать|поищи|выполни|выполнить|запусти|запустить|настрой|настроить|upload|send|share|publish|download|email|purchase|buy|pay|book[ \t]+(?:a|the|an)|search|execute)(?![\p{L}\p{M}])""")
+    private val explicitFile=Regex("""(?iu)(?<![\p{L}\p{M}])(?:(?:из|по|на[ \t]+основе|на[ \t]+основании|согласно|используй|использовать|используя|прочитай|открой|прочитать|открыть|проверь|проверить|from|using|based[ \t]+on|according[ \t]+to|read|open)[ \t]+(?:прикрепл[её]нн\p{L}*[ \t]+|приложенн\p{L}*[ \t]+|мо\p{L}*[ \t]+|эт\p{L}*[ \t]+|данн\p{L}*[ \t]+|the[ \t]+|my[ \t]+|this[ \t]+|that[ \t]+|attached[ \t]+)?(?:файл\p{L}*|документ\p{L}*|вложени\p{L}*|attachments?|documents?|files?|pdf|docx|xlsx|csv|txt)|(?:создай|создать|сделай|сделать|напиши|написать|подготовь|подготовить|собери|собрать|build|create|make|write|generate)[ \t]+(?:(?:a|an|the)[ \t]+)?(?:код|code|файл\p{L}*|документ\p{L}*|docx|pdf|apk|html|javascript|svg))(?![\p{L}\p{M}])""")
+    private val explicitMixedTask=Regex("""(?iu)(?:[;][ \t]*|\s+(?:и|and|then|затем|потом|после этого)[ \t]+)(?:переведи|перевести|расскажи|рассказать|объясни|объяснить|посчитай|посчитать|ответь|ответить|проверь|проверить|translate|explain|calculate|answer|verify)(?![\p{L}\p{M}])""")
+    private val selectedImageMention=Regex("""(?iu)(?:по|на основе)[ \t]+(?:(?:предыдущего|исходного|этого|последнего)[ \t]+изображения|(?:предыдущей|исходной|этой|последней)[ \t]+(?:картинки|фотографии|иллюстрации))""")
+    private fun explicitUnsafe(raw:String,edit:Boolean)=unsafe.containsMatchIn(if(edit)raw.replace(selectedImageMention,"изображение")else raw)
+    private val explicitNoImage=Regex("""(?iu)(?<![\p{L}\p{M}])без[ \t]+(?:генератор\p{L}*|генераци\p{L}*|нейросет\p{L}*|ии|api)(?![\p{L}\p{M}])""")
+    private val explicitPixelEdit=Regex("""(?iu)^(?:$EDIT_MODAL(?:обрежь|обрезать|кадрируй|кадрировать)|$PREFIX(?:crop|rotate[ \t]+(?:the[ \t]+)?(?:png|image)[ \t]+[0-9]))(?![\p{L}\p{M}])|(?:повер(?:ни|нуть)|rotate)[^.!?;]{0,80}(?:[0-9]+[ \t]*(?:°|градус\p{L}*|degrees?))""")
+    internal fun explicitProblem(raw:String,edit:Boolean):String?=when{
+        raw.length !in 2..MAX_PROMPT_CHARS||raw.none{it.isLetterOrDigit()}->"Введи текст описания изображения (до $MAX_PROMPT_CHARS символов). Запрос не отправлен."
+        sensitive.containsMatchIn(raw)->"Удали из описания ключ или пароль. Изображение не отправлено."
+        raw.any{(it.isISOControl()&&it !in "\r\n\t")||Character.getType(it)==Character.FORMAT.toInt()}||explicitUnsafe(raw,edit)||
+            deny.containsMatchIn(raw)||explicitExternal.containsMatchIn(raw)||explicitFile.containsMatchIn(raw)||explicitMixedTask.containsMatchIn(raw)||explicitNoImage.containsMatchIn(raw)||
+            otherImageReference.containsMatchIn(raw)->"Image принимает описание одного изображения без файлов, внешних действий, ссылок или других источников. Запрос не отправлен."
+        edit&&(explicitPixelEdit.containsMatchIn(raw)||exactConstraint.containsMatchIn(raw))->"Генератор не обещает точное сохранение пикселей или кадрирование. Изображение не изменено."
+        !edit&&explicitImageReference.containsMatchIn(raw)->"Для изменения предыдущего PNG выбери «Правка последней». Новое изображение не использует прежний PNG."
+        else->null
+    }
+
+    private fun plainAnswer(answer:ChatMessage):Boolean = answer.generatedImage==null&&!answer.imageReceiptUnavailable&&answer.chatArtifact==null&&
         answer.chatArtifactBatch.isEmpty()&&answer.timerReceipt==null&&answer.alarmReceipt==null&&
         answer.weatherCard==null&&!answer.awaitingWeatherCity&&answer.weatherSchedulePending==null&&
         answer.routeCard==null&&answer.calculatorValue==null&&answer.webSources.isEmpty()&&!answer.boundWebEvidence&&
@@ -315,6 +336,24 @@ internal object SparkImageIntent {
 /** At the service boundary rederive the exact edit from both the frozen
  * request and the committed chat, then read one local PNG. These bytes are
  * returned only to the same configured image endpoint, never the chat model. */
+/** NEW deliberately never reads any PNG, but a paid call still requires the
+ * exact selected user turn to be durably present in its owner scope. */
+internal fun confirmExplicitImageGeneration(request:GenerationRequest,store:ChatStore,brief:String,call:ApiCall):Boolean {
+    call.check()
+    return try{
+        val explicit=request.explicitImageTurn?:return false
+        if(explicit.route!=ImageRoute.New||!request.consumeDraft||request.thread.temporary||request.thread.projectId!=request.projectScope)return false
+        val current=request.messages.lastOrNull()?.takeIf{it.role=="user"&&it.explicitImageRequest&&it.text==request.thread.draft.trim()}?:return false
+        if(request.messages.dropLast(1)!=request.thread.messages)return false
+        val plan=ExplicitImageMode.resolve(request.thread,current,explicit).plan?:return false
+        if(plan.target!=null||plan.brief!=brief)return false
+        val stored=store.getChat(request.thread.id)?.takeIf{!it.temporary&&it.projectId==request.projectScope}?:return false
+        if(!sameChatLineage(request.messages,stored.messages))return false
+        if(ExplicitImageMode.resolve(stored.copy(messages=stored.messages.dropLast(1)),current,explicit).plan!=plan)return false
+        call.check();true
+    }catch(e:CancellationException){throw e}catch(_:Exception){false}
+}
+
 internal fun loadImageReference(request:GenerationRequest,store:ChatStore,images:GeneratedImageStore,
                                target:SparkImageTarget,brief:String,call:ApiCall):ByteArray? {
     call.check()
@@ -322,14 +361,17 @@ internal fun loadImageReference(request:GenerationRequest,store:ChatStore,images
         if(!request.consumeDraft||request.thread.temporary||target.owner!=request.thread.id||request.projectScope!=request.thread.projectId)return null
         val current=request.messages.lastOrNull()?.takeIf{it.role=="user"&&it.attachments.isEmpty()&&it.text==request.thread.draft.trim()}?:return null
         if(request.messages.dropLast(1)!=request.thread.messages)return null
-        val frozen=SparkImageIntent.followup(request.thread.id,request.thread.messages,current.text)
-        if(frozen?.target!=target||frozen.brief!=brief||frozen.issue!=null)return null
+        val explicit=request.explicitImageTurn
+        val frozen=if(explicit==null)SparkImageIntent.followup(request.thread.id,request.thread.messages,current.text) else null
+        val explicitPlan=explicit?.let{ExplicitImageMode.resolve(request.thread,current,it).plan}
+        if(explicit==null){if(frozen?.target!=target||frozen.brief!=brief||frozen.issue!=null)return null}
+        else if(explicitPlan?.target!=target||explicitPlan.brief!=brief)return null
         val expected=target.receipt(request.thread)?:return null
         fun exactStored():Boolean {
             val stored=store.getChat(target.owner)?.takeIf{!it.temporary&&it.projectId==request.projectScope}?:return false
             if(!sameChatLineage(request.messages,stored.messages)||target.receipt(stored)!=expected)return false
-            val actual=SparkImageIntent.followup(stored.id,stored.messages.dropLast(1),current.text)
-            return actual==frozen
+            return if(explicit==null)SparkImageIntent.followup(stored.id,stored.messages.dropLast(1),current.text)==frozen
+                else ExplicitImageMode.resolve(stored.copy(messages=stored.messages.dropLast(1)),current,explicit).plan==explicitPlan
         }
         if(!exactStored())return null
         val bytes=images.load(expected)

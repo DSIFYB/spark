@@ -416,7 +416,11 @@ data class ChatMessage(
     val awaitingArtifactFormats:List<String> = emptyList(),
     val unifiedScope:String?=null,
     val generatedImage:GeneratedChatImage?=null,
-    val weatherSchedulePending:WeatherSchedulePending?=null
+    val weatherSchedulePending:WeatherSchedulePending?=null,
+    /** Local user-turn marker, never a permission or a model instruction. */
+    val explicitImageRequest:Boolean=false,
+    /** Malformed/lost on-disk image receipt is a barrier to older image reuse. */
+    val imageReceiptUnavailable:Boolean=false
 )
 
 /** The permanent Agent uses a dedicated project memory scope and one conversation. */
@@ -1131,6 +1135,9 @@ class ChatStore private constructor(context: Context, private val keyOverride: (
             val messages=raw.getJSONArray("messages")
             for(i in 0 until messages.length()){
                 val message=messages.getJSONObject(i)
+                // A normalized unreadable receipt is still reason to retain
+                // all candidate bytes, never a source permission.
+                if(message.opt("imageReceiptUnavailable")==true)throw IOException("Неизвестная ссылка на изображение")
                 if(!message.has("generatedImage"))continue
                 val receipt=message.getJSONObject("generatedImage")
                 val id=receipt.opt("id") as? String?:throw IOException("Неизвестная ссылка на изображение")
@@ -1866,6 +1873,7 @@ private fun ChatMessage.json(): JSONObject = JSONObject().apply {
     put("id", id); put("role", role)
     unifiedScope?.takeIf(UnifiedConversation::validScope)?.let{put("unifiedScope",it)}; put("text", text); put("createdAt", createdAt)
     put("attachments", JSONArray(attachments.map { it.json() }))
+    if(role=="user"&&explicitImageRequest)put("explicitImageRequest",true)
     if (role == "assistant") {
         val sources = validatedWebSources(webSources)
         if (sources.isNotEmpty()) put("webSources", JSONArray(sources.map { it.json() }))
@@ -1876,7 +1884,9 @@ private fun ChatMessage.json(): JSONObject = JSONObject().apply {
         validatedWeatherCard(weatherCard)?.let { put("weatherCard", it.json()) }
         if (awaitingWeatherCity && weatherCard == null) put("awaitingWeatherCity", true)
         if(weatherCard==null&&answerPassport==null)WeatherSchedulePending.validated(weatherSchedulePending)?.let{put("weatherSchedulePending",it.toJson())}
-        validatedGeneratedImage(generatedImage)?.let{put("generatedImage",it.json())}
+        val image=validatedGeneratedImage(generatedImage)
+        if(image!=null&&!imageReceiptUnavailable)put("generatedImage",image.json())
+        else if(imageReceiptUnavailable||generatedImage!=null)put("imageReceiptUnavailable",true)
         val generated=generatedChatArtifacts()
         if(generated.size>1)put("chatArtifactBatch",JSONArray(generated.map{it.json()}))
         else generated.singleOrNull()?.let{put("chatArtifact",it.json())}
@@ -1923,9 +1933,12 @@ private fun JSONObject.message() = ChatMessage(
     timerReceipt=if(optString("role")=="assistant")optJSONObject("timerReceipt")?.let(SparkTimerReceipt::fromJson) else null,
     boundWebEvidence=optString("role")=="assistant"&&opt("boundWebEvidence")==true,
     unifiedScope=(opt("unifiedScope") as? String)?.takeIf(UnifiedConversation::validScope),
-    generatedImage=if(opt("role")=="assistant")optJSONObject("generatedImage")?.generatedImage() else null,
+    generatedImage=if(opt("role")=="assistant"&&opt("imageReceiptUnavailable")!=true)optJSONObject("generatedImage")?.generatedImage() else null,
     weatherSchedulePending=if(optString("role")=="assistant"&&optJSONObject("weatherCard")==null&&optJSONObject("answerPassport")==null)
-        optJSONObject("weatherSchedulePending")?.let(WeatherSchedulePending::fromJson) else null
+        optJSONObject("weatherSchedulePending")?.let(WeatherSchedulePending::fromJson) else null,
+    explicitImageRequest=opt("role")=="user"&&opt("explicitImageRequest")==true,
+    imageReceiptUnavailable=opt("role")=="assistant"&&(opt("imageReceiptUnavailable")==true||
+        has("generatedImage")&&optJSONObject("generatedImage")?.generatedImage()==null)
 )
 
 /** Deterministic local context preparation, with no network calls or saved model-generated summary. */
@@ -1967,10 +1980,10 @@ object ContextBuilder {
                 }
                 if(!message.boundWebEvidence&&message.webSources.isEmpty()&&message.researchPlan.isEmpty()&&message.answerPassport==null&&message.weatherCard==null&&
                     message.generationProgress.isEmpty()&&message.routeCard==null&&!message.awaitingWeatherCity&&!message.hasGeneratedChatArtifacts()&&
-                    message.awaitingArtifactFormat==null&&message.awaitingArtifactFormats.isEmpty()&&message.calculatorValue==null&&message.alarmReceipt==null&&message.timerReceipt==null&&message.generatedImage==null&&message.weatherSchedulePending==null)message
+                    message.awaitingArtifactFormat==null&&message.awaitingArtifactFormats.isEmpty()&&message.calculatorValue==null&&message.alarmReceipt==null&&message.timerReceipt==null&&message.generatedImage==null&&message.weatherSchedulePending==null&&!message.explicitImageRequest&&!message.imageReceiptUnavailable)message
                 else message.copy(text=text,webSources=emptyList(),boundWebEvidence=false,researchPlan="",answerPassport=null,weatherCard=null,
                     generationProgress=emptyList(),routeCard=null,awaitingWeatherCity=false,chatArtifact=null,chatArtifactBatch=emptyList(),
-                    awaitingArtifactFormat=null,awaitingArtifactFormats=emptyList(),calculatorValue=null,alarmReceipt=null,timerReceipt=null,generatedImage=null,weatherSchedulePending=null)
+                    awaitingArtifactFormat=null,awaitingArtifactFormats=emptyList(),calculatorValue=null,alarmReceipt=null,timerReceipt=null,generatedImage=null,weatherSchedulePending=null,explicitImageRequest=false,imageReceiptUnavailable=false)
             }
             projection[index]=clean
             return clean

@@ -55,7 +55,7 @@ internal data class SparkImageTarget(val owner:String,val messageId:String,val i
     fun values()=arrayOf(owner,messageId,imageId,hash)
     fun receipt(chat:ChatThread?):GeneratedChatImage? =
         chat?.takeIf{it.id==owner&&!it.temporary}?.messages
-            ?.singleOrNull{it.id==messageId&&it.role=="assistant"}
+            ?.singleOrNull{it.id==messageId&&it.role=="assistant"&&!it.imageReceiptUnavailable}
             ?.generatedImage?.let(::validatedGeneratedImage)?.takeIf{it.id==imageId&&it.sha256==hash}
 
     companion object {

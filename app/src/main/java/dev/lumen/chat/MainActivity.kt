@@ -298,6 +298,10 @@ class MainActivity : Activity() {
     private var fileStrip:LinearLayout? = null
     // Deliberately non-persistent, one explicitly armed new message only.
     private var researchModeNext=ResearchMode.OFF
+    // Explicit, reversible, process-local composer choice. Never inherited by another chat.
+    private val imageComposerMode=ImageComposerMode()
+    private var imageModeControl:Glyph?=null
+    private var imageRouteChip:TextView?=null
     private val researchJobs=HashMap<String,Long>()
     private var researchStrip:LinearLayout?=null
     private var jump:View? = null
@@ -1074,6 +1078,7 @@ class MainActivity : Activity() {
             pendingAgentAlarm=null;alarmNotice=null
             pendingAgentTerminal=null;terminalMascotView=null;pendingAgentSendAck=null;pendingAlarmReceiptAnimation=null;pendingSentBubble=null;clearReplyMotion()
             researchModeNext=ResearchMode.OFF
+            imageComposerMode.clear()
             // Research authorization is one-shot and tied to the selected draft.
         }
         remember(thread)
@@ -3133,6 +3138,18 @@ class MainActivity : Activity() {
         val selections=row().apply{setPaddingRelative(dp(8),0,dp(8),0)}
         composerSelections=selections
         selections.addView(badge,lp(badgeWidth,dp(48)))
+        val imageRoute=label("",12f,colors.ink,medium()).apply{
+            gravity=Gravity.CENTER;isSingleLine=true;ellipsize=TextUtils.TruncateAt.END
+            minHeight=dp(48);minWidth=dp(48);setPaddingRelative(dp(9),0,dp(9),0)
+            background=tap();isFocusable=true;visibility=View.GONE
+            setOnClickListener{
+                val current=active?:return@setOnClickListener
+                if(page=="chat"&&!inFlight(current.id)&&imageComposerMode.current(current)!=null){
+                    imageComposerMode.switch(current);refreshImageMode();updateSend()
+                }
+            }
+        }
+        imageRouteChip=imageRoute;selections.addView(imageRoute,lp(-2,dp(48)))
         panel.addView(selections,ww())
         renderChatModeBadge(forceSkillReload=true)
         // One attention reaction per actual input session; neither the request
@@ -3173,7 +3190,12 @@ class MainActivity : Activity() {
         selections.addView(effort,lp(-2,dp(48)))
         researchControl=if(chat.temporary)null else icon("globe",tr("Поиск в интернете","Web search"),tint=colors.muted){toggleResearchMode(ResearchMode.WEB)}
         researchControl?.layoutParams=lp(dp(48),dp(48))
-        refreshResearchIcon()
+        imageModeControl=if(chat.temporary)null else icon("image",tr("Image: выключено","Image: off"),tint=colors.muted){toggleImageMode()}
+        val toolRow=if(chat.temporary)null else row().apply{
+            researchControl?.let{addView(it,lp(dp(48),dp(48)))}
+            imageModeControl?.let{addView(it,lp(dp(48),dp(48)))}
+        }
+        refreshResearchIcon();refreshImageMode()
         val sendControl=SparkComposerAction(this,if(runningHere())"stop" else "send",
             if(runningHere())tr("Остановить","Stop")else tr("Отправить","Send"),
             darkMode,colors.accent,colors.ink,colors.muted) {
@@ -3183,7 +3205,7 @@ class MainActivity : Activity() {
             else if(!inFlight())sendDraft()
         }
         send=sendControl
-        panel.addView(SparkComposerDock(this,field,attach,researchControl,sendControl),ww())
+        panel.addView(SparkComposerDock(this,field,attach,toolRow,sendControl),ww())
         footer.addView(panel,ww())
         root.addView(footer,ww())
         watch(field){text->
@@ -3201,14 +3223,55 @@ class MainActivity : Activity() {
             val automatic=settings.reasoning.isBlank()||settings.reasoning=="default"
             val value=if(automatic)tr("Авто","Auto")else effortLabel(settings.reasoning)
             it.text=value
-            it.visibility=if(automatic)View.GONE else View.VISIBLE
+            it.visibility=if(automatic||imageComposerMode.current(active)!=null)View.GONE else View.VISIBLE
             updateComposerSelections()
             it.setTextColor(colors.muted)
             effortControl?.apply{contentDescription=tr("Уровень рассуждений: ","Reasoning level: ")+value;tooltipText=contentDescription}
         }
     }
     private fun updateComposerSelections(){
-        composerSelections?.visibility=if(modeBadge?.visibility==View.VISIBLE||effortChip?.visibility==View.VISIBLE)View.VISIBLE else View.GONE
+        composerSelections?.visibility=if(modeBadge?.visibility==View.VISIBLE||effortChip?.visibility==View.VISIBLE||imageRouteChip?.visibility==View.VISIBLE)View.VISIBLE else View.GONE
+    }
+    private fun toggleImageMode(){
+        val chat=active?:return
+        if(page!="chat"||chat.temporary||inFlight(chat.id))return
+        if(imageComposerMode.current(chat)!=null)imageComposerMode.clear()
+        else{
+            if(chat.modeSelection!=null){toast(tr("Выключи навык или режим перед Image.","Turn off the selected skill or mode before Image."));return}
+            if(chat.draftAttachments.isNotEmpty()){toast(tr("Image принимает только текст. Убери вложения.","Image accepts text only. Remove attachments."));return}
+            imageComposerMode.activate(chat)
+            researchModeNext=ResearchMode.OFF;renderResearchMode()
+            pendingAgentAlarm=null;alarmNotice?.visibility=View.GONE;alarmNotice=null
+        }
+        refreshEffortChip();refreshImageMode();updateSend()
+    }
+    private fun refreshImageMode(){
+        val chat=active
+        val choice=imageComposerMode.current(chat)
+        val stale=choice?.route is ImageRoute.Edit&&chat!=null&&ExplicitImageMode.latest(chat)!=choice.route
+        val modeLabel=when{
+            stale||choice?.route==ImageRoute.Unavailable->tr("Источник недоступен","Source unavailable")
+            choice?.route is ImageRoute.Edit->tr("Правка последней","Edit latest")
+            choice?.route==ImageRoute.New->tr("Новое","New")
+            else->tr("Выключено","Off")
+        }
+        val enabled=choice!=null
+        imageModeControl?.apply{
+            glyphColor=if(enabled)colors.paper else colors.muted
+            diskColor=if(enabled)SparkAccent.color(this@MainActivity,darkMode,colors.ink) else null
+            background=tap(Color.TRANSPARENT,24)
+            contentDescription="Image: $modeLabel"+if(enabled)tr(". Нажми, чтобы выключить.",". Tap to turn off.")else tr(". Нажми, чтобы включить.",". Tap to turn on.")
+            tooltipText=contentDescription;isSelected=enabled;invalidate()
+        }
+        imageRouteChip?.apply{
+            visibility=if(enabled)View.VISIBLE else View.GONE
+            text="$modeLabel ▾"
+            val canSwitch=choice?.route!=ImageRoute.New||chat?.let{ExplicitImageMode.latest(it) is ImageRoute.Edit}==true
+            isEnabled=enabled&&canSwitch;alpha=if(isEnabled)1f else .65f
+            contentDescription="Image: $modeLabel"+if(canSwitch)tr(". Нажми, чтобы выбрать другой вариант.",". Tap to change the route.")else ""
+            tooltipText=contentDescription
+        }
+        updateComposerSelections()
     }
     private fun openEffortMenu(){
         if(settings.model.isBlank()){openSettings();return}
@@ -3225,6 +3288,9 @@ class MainActivity : Activity() {
         // The third chat can draft/attach; only launching its request is blocked.
         input?.isEnabled=!own&&!projectBusy&&chat!=null&&chat.id !in invalidating&&chat.pendingWorkSubmission==null
         modeBadge?.apply{isEnabled=!own&&!blocked;alpha=if(isEnabled)1f else .45f}
+        refreshImageMode()
+        imageModeControl?.apply{isEnabled=!own&&!blocked&&!ownedWork;alpha=if(isEnabled)1f else .45f}
+        imageRouteChip?.apply{isEnabled=isEnabled&&!own&&!blocked&&!ownedWork;alpha=if(isEnabled)1f else .65f}
         send?.apply {
             shape=if(own||ownedWork) "stop" else "send"
             contentDescription=if(ownedWork)tr("Остановить задачу","Stop task")else if(own)tr("Остановить ответ в этом чате","Stop this answer")else if(cap)tr("Два ответа уже готовятся","Two answers are already running")else tr("Отправить","Send")
@@ -5589,6 +5655,7 @@ class MainActivity : Activity() {
         val chat=active?:return
         if(page!="chat"||chat.temporary||mode==ResearchMode.OFF||inFlight(chat.id))return
         researchModeNext=if(researchModeNext==mode)ResearchMode.OFF else mode
+        if(researchModeNext!=ResearchMode.OFF){imageComposerMode.clear();refreshEffortChip();refreshImageMode()}
         renderResearchMode()
     }
 
@@ -5741,6 +5808,7 @@ class MainActivity : Activity() {
         if(page!="chat"||chat.temporary||chat.id!=chatId||inFlight(chatId)||chat.modeSelection==selection)return
         val changed=chat.copy(modeSelection=selection)
         mutateProjectData(setOf(chat.id),{store.saveChat(changed);changed}){saved->
+            if(selection!=null){imageComposerMode.clear();refreshEffortChip()}
             markActive(saved);renderChatModeBadge(forceSkillReload=true);updateSend();showContext()
         }
     }
@@ -6082,9 +6150,16 @@ class MainActivity : Activity() {
     private fun sendDraft() {
         val c=active ?: return
         if(c.draft.isBlank() && c.draftAttachments.isEmpty())return
-        if(c.draftAttachments.isEmpty()&&c.draft.trim().equals("Сделай интерактив:",true)){toast(tr("Опиши интерактив","Describe the interactive"));return}
-        val latest=ChatMessage("user",c.draft.trim(),attachments=c.draftAttachments)
+        val explicit=imageComposerMode.current(c)
+        if(explicit==null&&c.draftAttachments.isEmpty()&&c.draft.trim().equals("Сделай интерактив:",true)){toast(tr("Опиши интерактив","Describe the interactive"));return}
+        val latest=ChatMessage("user",c.draft.trim(),attachments=c.draftAttachments,explicitImageRequest=explicit!=null)
         val turns=c.messages+latest
+        if(explicit!=null){
+            // No Agent, model or search dispatch even if the Image text looks
+            // like another tool's command. Worker rechecks before image POST.
+            val title=if(c.messages.isEmpty()&&c.title=="Новый чат")latest.text.trim().take(54).ifBlank{c.title}else c.title
+            startCheck(c,turns,title,true,explicit);return
+        }
         val alarm=if(isAgentChat(c.id)&&latest.attachments.isEmpty())AgentAlarmIntent.resolve(c,turns) else null
         // Explicit local Agent commands take precedence over a previously
         // armed globe. Never send a memory note or local schedule to search.
@@ -6111,12 +6186,16 @@ class MainActivity : Activity() {
         val c=active ?: return
         val userIndex=c.messages.indexOfLast{it.role=="user"}
         if(userIndex<0)return
+        if(c.messages[userIndex].explicitImageRequest||imageComposerMode.current(c)!=null){
+            toast(tr("Для Image отправь новый текст. Запрос не повторён.","Send a new Image description. Request not repeated."));return
+        }
         startCheck(c,c.messages.take(userIndex+1),c.title,false)
     }
     /** A continuation is a new, explicit conversational turn with the actual
      * retained partial reply as context. Never retry a previous tool command. */
     private fun continuePartial(messageId:String){
         val c=active?:return
+        if(imageComposerMode.current(c)!=null){toast(tr("Выключи Image, чтобы продолжить текстовый ответ.","Turn Image off to continue a text reply."));return}
         val last=c.messages.lastOrNull()?.takeIf{it.id==messageId&&it.role=="assistant"}?:return
         if(inFlight(c.id)||last.text.isBlank()||last.answerPassport?.status?.lowercase() !in
             setOf("partial","interrupted","error","failed","stopped","cancelled","canceled"))return
@@ -6172,8 +6251,12 @@ class MainActivity : Activity() {
             active?.let{AgentActionIntent.resolve(it,messages,consumeDraft)}==null&&DirectToolIntent.parse(messages)==null&&
             ExplicitWebIntent.parse(latest.text)!=null)ResearchMode.WEB else ResearchMode.OFF
     }
-    private fun startCheck(c:ChatThread,messages:List<ChatMessage>,title:String,consumeDraft:Boolean) {
+    private fun startCheck(c:ChatThread,messages:List<ChatMessage>,title:String,consumeDraft:Boolean,explicit:ExplicitImageTurn?=null) {
         if(inFlight(c.id)||active?.id!=c.id)return
+        if(explicit!=null){
+            if(!consumeDraft||imageComposerMode.current(c)!=explicit)return
+            prepareAndSend(c,messages,title,true,explicit);return
+        }
         if(!consumeDraft&&!c.temporary&&messages.lastOrNull()?.let{it.role=="user"&&it.attachments.isEmpty()&&
             (AgentActionIntent.parse(it.text) is AgentActionIntent.Remember||isAgentChat(c.id)&&
                 (AgentAlarmIntent.resolve(c,messages)!=null||AgentTimerIntent.resolve(c,messages)!=null||AgentActionIntent.parse(it.text)!=null))}==true){
@@ -6205,9 +6288,12 @@ class MainActivity : Activity() {
                 }.show()
         } else prepareAndSend(c,messages,title,consumeDraft)
     }
-    private fun prepareAndSend(c:ChatThread,messages:List<ChatMessage>,title:String,consumeDraft:Boolean) {
-        val directTool=directToolRequest(messages,consumeDraft)
-        val isolated=isolatedAgentAction(c,messages,consumeDraft)
+    private fun prepareAndSend(c:ChatThread,messages:List<ChatMessage>,title:String,consumeDraft:Boolean,explicit:ExplicitImageTurn?=null) {
+        if(explicit!=null&&(!consumeDraft||imageComposerMode.current(c)!=explicit))return
+        // A stale ordinary consent dialog cannot become a new Image Send.
+        if(explicit==null&&consumeDraft&&imageComposerMode.current(c)!=null)return
+        val directTool=explicit!=null||directToolRequest(messages,consumeDraft)
+        val isolated=explicit==null&&isolatedAgentAction(c,messages,consumeDraft)
         val noMemory=directTool||isolated||c.temporary
         if(inFlight(c.id)||(!directTool&&connectionBusy)||active?.id!=c.id||active?.projectId!=c.projectId)return
         if(active?.modeSelection!=c.modeSelection||active?.draft!=c.draft||active?.draftAttachments!=c.draftAttachments){
@@ -6236,7 +6322,7 @@ class MainActivity : Activity() {
                 systemPrompt=BehaviorPreferences.merge(base.systemPrompt,BehaviorPreferences.load(this)))
         }
         val config=ApiConfig(opt.baseUrl,key)
-        val selectedMode=effectiveResearchMode(messages,consumeDraft)
+        val selectedMode=if(explicit!=null)researchModeNext else effectiveResearchMode(messages,consumeDraft)
         val researchEfforts=if(selectedMode==ResearchMode.DEEP)
             effortChoices(opt,false).filter{it.source==ReasoningSource.DECLARED||it.source==ReasoningSource.PROFILE}
                 .map{it.id}.filter{it.isNotBlank()}
@@ -6261,9 +6347,9 @@ class MainActivity : Activity() {
             researchMode=selectedMode,researchEfforts=researchEfforts,
             projectScope=c.projectId,projectInstructions=if(c.temporary)""else currentProject()?.instructions.orEmpty(),
             memoryEndpoint=if(noMemory)settings.baseUrl else memoryEndpoint,modeInstruction=if(noMemory)null else frozenMode,
-            modelDirectedTools=connectedModel()&&!c.temporary,supportsNativeTools=modelInfo(opt.model)?.supportsTools==true,
+            modelDirectedTools=explicit==null&&connectedModel()&&!c.temporary,supportsNativeTools=explicit==null&&modelInfo(opt.model)?.supportsTools==true,
             profile=if(noMemory)ProfileMemorySnapshot()else profileMemory,
-            imageSettings=imageSettings.takeIf{!imageSettingsSaving&&it.enabled&&it.hasKey&&!c.temporary}))
+            imageSettings=imageSettings.takeIf{!imageSettingsSaving&&it.enabled&&it.hasKey&&!c.temporary},explicitImageTurn=explicit))
         if(!started){
             syncGeneration()
             if(run==null){
@@ -6273,6 +6359,7 @@ class MainActivity : Activity() {
             }else pollGeneration()
             return
         }
+        if(explicit!=null)GenerationCoordinator.snapshot(c.id)?.id?.let{imageComposerMode.launched(explicit,it)}
         if(consumeDraft&&page=="chat"&&resumed&&drawer==null&&atBottom()){
             pendingSentBubble=messages.lastOrNull()?.takeIf{it.role=="user"}?.let{c.id to it.id}
         }
@@ -6380,12 +6467,14 @@ class MainActivity : Activity() {
             if(observedTerminals[id]==snapshot.id&&seen==snapshot.revision&&previous==null)continue
             // A deleted/locally superseded terminal snapshot cannot resurrect a chat.
             if(snapshot.revision!=GenerationCoordinator.revision(id)){
+                imageComposerMode.completed(snapshot.id,snapshot.thread,false)
                 if(previous?.id==snapshot.id)running.remove(id)
                 if(replyRevealRun?.jobId==snapshot.id)replyRevealRun=null
                 observedTerminals[id]=snapshot.id
                 continue
             }
             if(snapshot.scopeInvalidated){
+                imageComposerMode.completed(snapshot.id,snapshot.thread,false)
                 if(replyRevealRun?.jobId==snapshot.id)replyRevealRun=null
                 reloadAfterScopeInvalidation(snapshot)
                 jobsChanged=true
@@ -6393,6 +6482,8 @@ class MainActivity : Activity() {
             }
             val changed=previous?.id==snapshot.id||seen!=snapshot.revision
             val finalMessage=snapshot.thread.messages.lastOrNull()
+            imageComposerMode.completed(snapshot.id,snapshot.thread,changed&&snapshot.committed&&!snapshot.stopped&&
+                snapshot.failure.isNullOrBlank()&&finalMessage?.role=="assistant"&&validatedGeneratedImage(finalMessage.generatedImage)!=null)
             // Carry an explicit expansion across this exact run's durable
             // handoff, never to an unrelated reply/draft in the same chat.
             if(expandedProgressJobId==snapshot.id){

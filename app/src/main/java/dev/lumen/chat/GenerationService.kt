@@ -167,6 +167,8 @@ class GenerationService : Service() {
                             if(brief.contains(connection.apiKey)||secret.isNotBlank()&&brief.contains(secret))
                                 throw SparkImageFailure("Описание для генерации содержит ключ. Запрос не отправлен.","rejected")
                             call.check()
+                            if(target==null&&job.request.explicitImageTurn!=null&&!confirmExplicitImageGeneration(job.request,store,brief,call))
+                                throw SparkImageFailure("Чат или запрос Image изменился. Новое изображение не отправлено.","rejected")
                             val bytes=if(source==null)TookenImageClient.generate(connection,brief,call,{SparkApiDiagnostics.status(ticket,it)})
                                 else TookenImageClient.edit(connection,brief,source,call,{SparkApiDiagnostics.status(ticket,it)})
                             imageStore.save(bytes,call).also{SparkApiDiagnostics.finishLocalAction(ticket,"ok","completed")}

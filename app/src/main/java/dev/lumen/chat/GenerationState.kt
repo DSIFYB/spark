@@ -28,7 +28,8 @@ internal class GenerationRequest(
     val modelDirectedTools:Boolean=false,
     val supportsNativeTools:Boolean=false,
     val profile:ProfileMemorySnapshot=ProfileMemorySnapshot(),
-    val imageSettings:SparkImageSettings?=null
+    val imageSettings:SparkImageSettings?=null,
+    val explicitImageTurn:ExplicitImageTurn?=null
 ) {
     override fun toString() = "GenerationRequest(<redacted>)"
 }
@@ -532,6 +533,42 @@ internal object GenerationRunner {
             if(req.thread.temporary&&(req.projectScope!=null||req.memory.isNotBlank()||req.settings.memoryEnabled||req.profile.enabled||
                 req.modeInstruction!=null||req.researchMode!=ResearchMode.OFF||req.messages.any{it.attachments.isNotEmpty()}))
                 throw GenerationScopeFailure("Временный чат не использует файлы, инструменты личной памяти и инструкции проекта.")
+
+            // Image ON is an explicit frozen choice, not a model-routed tool.
+            // Even rejected input stays on this path and cannot fall back to Chat.
+            val explicit=req.explicitImageTurn
+            if(current?.explicitImageRequest==true||explicit!=null){
+                if(!req.consumeDraft||explicit==null||current==null)
+                    throw PrepFailure("Для Image отправь новый текст с включённым режимом. Запрос не повторён.")
+                if(req.thread.temporary||req.researchMode!=ResearchMode.OFF||req.modeInstruction!=null||
+                    req.settings.memoryEnabled||req.memory.isNotBlank()||req.profile.enabled)
+                    throw PrepFailure("Image не совмещается с поиском, навыками, временным чатом или памятью. Запрос не отправлен.")
+                val resolved=ExplicitImageMode.resolve(req.thread,current,explicit)
+                val plan=resolved.plan?:throw PrepFailure(resolved.error?:"Запрос Image не подтверждён.")
+                val imageMode=req.imageSettings?.takeIf{it.enabled&&it.hasKey&&
+                    (plan.target==null||it.model.supportsEdit)}?:throw PrepFailure("Включи отдельный генератор изображений и его ключ в настройках. Запрос не отправлен.")
+                if(req.config.apiKey.isNotBlank()&&plan.brief.contains(req.config.apiKey.trim()))
+                    throw PrepFailure("Описание изображения содержит ключ. Запрос не отправлен.")
+                val generate=backend.generateImage
+                val edit=backend.editImage
+                if((plan.target==null&&generate==null)||(plan.target!=null&&edit==null))
+                    throw PrepFailure("Генератор изображений недоступен. Запрос не отправлен.")
+                directTool=true
+                stage="draft"
+                backend.save(req.thread)
+                commitUser()
+                context=if(plan.target==null)"Image · новое изображение · без запроса к модели чата"
+                    else "Image · правка последней · без запроса к модели чата"
+                job.call.check();stage="image";progress("Создаю изображение");assistantCreatedAt=backend.nowMillis()
+                val made=if(plan.target==null)checkNotNull(generate)(imageMode,plan.brief,job.call)
+                    else checkNotNull(edit)(imageMode,plan.brief,plan.target,job.call)
+                generatedImage=made
+                if(validatedGeneratedImage(made)==null)throw PrepFailure("Не удалось подтвердить изображение.")
+                job.call.check()
+                collected.append(if(plan.target==null)"Изображение готово." else "Вариант с правкой готов. Исходное изображение сохранено; генератор может изменить отдельные детали.")
+                finalCompleted=true
+                return
+            }
 
             // The Send preflight uses exactly this resolver. An unambiguous
             // edit is an explicitly authorized image operation, not a chat
