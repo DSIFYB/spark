@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 520" role="img" aria-labelledby="chartTitle chartDesc" style="display:block;width:100%;height:auto;max-width:680px;margin:0 auto;background:transparent">
+  <title id="chartTitle">График прямой y = 2x с пятью точками</title>
+  <desc id="chartDesc">Координатная плоскость с осями x и y, делениями по x от 0 до 5 и по y от 2 до 10. Прямая y = 2x проходит через точки (0;0), (1;2), (2;4), (3;6) и (4;8).</desc>
+  <style>
+    svg {
+      color-scheme: light dark;
+      --ink: #111827;
+      --muted: #6b7280;
+      --grid: #e5e7eb;
+      --axis: #374151;
+      --accent: #2563eb;
+      --point-fill: #ffffff;
+      --point-stroke: #2563eb;
+    }
+    @media (prefers-color-scheme: dark) {
+      svg {
+        --ink: #f3f4f6;
+        --muted: #9ca3af;
+        --grid: #374151;
+        --axis: #d1d5db;
+        --accent: #60a5fa;
+        --point-fill: #111827;
+        --point-stroke: #60a5fa;
+      }
+    }
+    .grid { stroke: var(--grid); stroke-width: 1; }
+    .axis { stroke: var(--axis); stroke-width: 2; stroke-linecap: round; }
+    .axis-head { fill: var(--axis); }
+    .tick { stroke: var(--axis); stroke-width: 1.5; }
+    .tick-label { fill: var(--muted); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; }
+    .axis-label { fill: var(--ink); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 16px; font-weight: 600; font-style: italic; }
+    .line { stroke: var(--accent); stroke-width: 3; fill: none; stroke-linecap: round; }
+    .point { fill: var(--point-fill); stroke: var(--point-stroke); stroke-width: 3; }
+    .line-label { fill: var(--accent); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 16px; font-weight: 600; }
+  </style>
+
+  <g class="grid" aria-hidden="true">
+    <line x1="200" y1="34" x2="200" y2="434"/>
+    <line x1="300" y1="34" x2="300" y2="434"/>
+    <line x1="400" y1="34" x2="400" y2="434"/>
+    <line x1="500" y1="34" x2="500" y2="434"/>
+    <line x1="600" y1="34" x2="600" y2="434"/>
+    <line x1="100" y1="354" x2="600" y2="354"/>
+    <line x1="100" y1="274" x2="600" y2="274"/>
+    <line x1="100" y1="194" x2="600" y2="194"/>
+    <line x1="100" y1="114" x2="600" y2="114"/>
+    <line x1="100" y1="34" x2="600" y2="34"/>
+  </g>
+
+  <g class="axes" aria-hidden="true">
+    <line class="axis" x1="50" y1="434" x2="618" y2="434"/>
+    <polygon class="axis-head" points="620,434 608,428 608,440"/>
+    <line class="axis" x1="100" y1="474" x2="100" y2="22"/>
+    <polygon class="axis-head" points="100,20 94,32 106,32"/>
+  </g>
+
+  <g class="ticks" aria-hidden="true">
+    <line class="tick" x1="100" y1="434" x2="100" y2="442"/>
+    <line class="tick" x1="200" y1="434" x2="200" y2="442"/>
+    <line class="tick" x1="300" y1="434" x2="300" y2="442"/>
+    <line class="tick" x1="400" y1="434" x2="400" y2="442"/>
+    <line class="tick" x1="500" y1="434" x2="500" y2="442"/>
+    <line class="tick" x1="600" y1="434" x2="600" y2="442"/>
+    <line class="tick" x1="92" y1="354" x2="100" y2="354"/>
+    <line class="tick" x1="92" y1="274" x2="100" y2="274"/>
+    <line class="tick" x1="92" y1="194" x2="100" y2="194"/>
+    <line class="tick" x1="92" y1="114" x2="100" y2="114"/>
+    <line class="tick" x1="92" y1="34" x2="100" y2="34"/>
+  </g>
+
+  <g class="tick-labels">
+    <text class="tick-label" x="88" y="460" text-anchor="middle">0</text>
+    <text class="tick-label" x="200" y="460" text-anchor="middle">1</text>
+    <text class="tick-label" x="300" y="460" text-anchor="middle">2</text>
+    <text class="tick-label" x="400" y="460" text-anchor="middle">3</text>
+    <text class="tick-label" x="500" y="460" text-anchor="middle">4</text>
+    <text class="tick-label" x="600" y="460" text-anchor="middle">5</text>
+    <text class="tick-label" x="84" y="359" text-anchor="end">2</text>
+    <text class="tick-label" x="84" y="279" text-anchor="end">4</text>
+    <text class="tick-label" x="84" y="199" text-anchor="end">6</text>
+    <text class="tick-label" x="84" y="119" text-anchor="end">8</text>
+    <text class="tick-label" x="84" y="39" text-anchor="end">10</text>
+  </g>
+
+  <text class="axis-label" x="624" y="458" text-anchor="middle">x</text>
+  <text class="axis-label" x="112" y="28">y</text>
+
+  <line class="line" x1="50" y1="474" x2="600" y2="34"/>
+
+  <g class="points">
+    <circle class="point" cx="100" cy="434" r="7.5"/>
+    <circle class="point" cx="200" cy="354" r="7.5"/>
+    <circle class="point" cx="300" cy="274" r="7.5"/>
+    <circle class="point" cx="400" cy="194" r="7.5"/>
+    <circle class="point" cx="500" cy="114" r="7.5"/>
+  </g>
+
+  <text class="line-label" x="0" y="0" transform="translate(320 246) rotate(-38.66)">y = 2x</text>
+</svg>

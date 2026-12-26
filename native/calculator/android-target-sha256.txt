@@ -1,0 +1,2 @@
+3a165858f18b13d5eeed93a57c7c658f4a7ab03ce3e47239e932a59d1b2b454f  rust-std-1.85.1-aarch64-linux-android.tar.xz
+f0f26eedc4b3f8634eb6fc17b1cf7444448cbe2de95c1bd6149a0576b218b9aa  rust-std-1.85.1-x86_64-linux-android.tar.xz

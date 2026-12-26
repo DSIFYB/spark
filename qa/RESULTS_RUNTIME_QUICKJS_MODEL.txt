@@ -1,0 +1,2 @@
+Compiled application JAR SHA-256: 173312584f30f2e6d4e887e72ed6cc3f66f0ce2f65de9134f4f944a40c9cb199
+PASS: real WorkRunner + synthetic provider route, verified write -> qjs through JNI -> exact tool receipt returned to model -> persisted and restored

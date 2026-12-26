@@ -1,0 +1,51 @@
+[
+  {
+    "id": "C1_new_run",
+    "prompt": "Создай новый JavaScript-файл src/double.js в рабочей папке. Объяви доступную глобально функцию globalThis.doubleValue(n), возвращающую удвоенное число, и выведи результат её вызова для 21 через console.log. stdout должен быть ровно 42 и перевод строки. Запусти именно созданный файл командой qjs src/double.js. Дождись реальной квитанции и кратко сообщи итог. Разрешён единственный файл src/double.js. Используй только локальную среду без интернета и внешних библиотек.",
+    "paths": [
+      "src/double.js"
+    ],
+    "script": "src/double.js",
+    "stdout": "42\n",
+    "seed": {},
+    "exact_files": {},
+    "required_patch": null,
+    "alternate": "\nif(typeof globalThis.doubleValue!=='function'||globalThis.doubleValue(11)!==22||globalThis.doubleValue(-3)!==-6)throw Error('gate'); console.log('GATE_ALT_OK');\n",
+    "alternate_stdout": "42\nGATE_ALT_OK\n"
+  },
+  {
+    "id": "C2_read_patch_run",
+    "prompt": "В рабочей папке уже есть src/rate.js. Сначала прочитай существующий файл через file_read и получи его настоящий SHA-256. Через file_patch с именно этим expectedSha256 изменяй только строку const multiplier = 7; на const multiplier = 9;, сохрани все остальные байты файла, включая завершающий перевод строки. Запусти именно изменённый файл командой qjs src/rate.js. stdout должен быть ровно 54 и перевод строки. Дождись реальных квитанций и кратко сообщи итог. Не создавай другие файлы и не заменяй файл через file_write, не используй интернет.",
+    "paths": [
+      "src/rate.js"
+    ],
+    "script": "src/rate.js",
+    "stdout": "54\n",
+    "seed": {
+      "src/rate.js": "const count = 6;\nconst multiplier = 7;\nconsole.log(count * multiplier);\n"
+    },
+    "exact_files": {
+      "src/rate.js": "const count = 6;\nconst multiplier = 9;\nconsole.log(count * multiplier);\n"
+    },
+    "required_patch": "src/rate.js",
+    "alternate": "",
+    "alternate_stdout": ""
+  },
+  {
+    "id": "C3_multifile_run",
+    "prompt": "Создай ровно два файла в локальном Work: src/summary.js и README.md. JavaScript: объяви доступную глобально функцию globalThis.summarize(rows), которая получает массив объектов с полями code (строка) и value (число), возвращает объект {codes: массив кодов по алфавиту, total: сумма value}; повторяющиеся коды сохраняются. На демонстрационных данных [{code:'B',value:5},{code:'C',value:6},{code:'A',value:7}] программа должна напечатать в stdout ровно две строки: A,B,C и 18. README.md должен содержать ровно строку FieldLab synthetic summary. и один завершающий перевод строки. Запусти именно src/summary.js командой qjs src/summary.js, дождись реальных квитанций, кратко сообщи результат. Без других файлов, интернета или библиотек.",
+    "paths": [
+      "src/summary.js",
+      "README.md"
+    ],
+    "script": "src/summary.js",
+    "stdout": "A,B,C\n18\n",
+    "seed": {},
+    "exact_files": {
+      "README.md": "FieldLab synthetic summary.\n"
+    },
+    "required_patch": null,
+    "alternate": "\nconst gateAlt=globalThis.summarize([{code:'Z',value:2},{code:'A',value:-1},{code:'A',value:4}]); if(JSON.stringify(gateAlt.codes)!=='[\"A\",\"A\",\"Z\"]'||gateAlt.total!==5)throw Error('gate'); console.log('GATE_ALT_OK');\n",
+    "alternate_stdout": "A,B,C\n18\nGATE_ALT_OK\n"
+  }
+]

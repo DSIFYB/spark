@@ -1,0 +1,1 @@
+{"ordinary_visible_content": "[[SPARK_TOOL]]\n{\"source\":\"d1\",\"tool\":\"document_inspect\"}</｜DSML｜>\n ｜DSML｜>\n assistant to=functions.document_inspect ｜DSML｜>\n{\"source\":\"d2\",\"tool\":\"document_inspect\"}</｜DSML｜>\n ｜DSML｜>\n human\n ｜DSML｜>\n assistant to=functions.document_inspect ｜DSML｜>\n{\"source\":\"d1\",\"tool\":\"document_inspect\"}</｜DSML｜>"}

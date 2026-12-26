@@ -1,0 +1,2 @@
+ab4f02f1f6502b2c0fadcd33e68645608206ddaa3ff100f374eb07f3775de815  app/src/main/jniLibs/arm64-v8a/libspark_quickjs_jni.so
+b4646d6ca918cf50524ab6bf3e678980c48610263f6188542cc4f147dca90eb7  app/src/main/jniLibs/x86_64/libspark_quickjs_jni.so

@@ -1,0 +1,51 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.lumen.chat.preview" android:versionCode="58" android:versionName="3.5.1">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED"/>
+    <uses-permission android:name="android.permission.VIBRATE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <application android:label="Spark" android:icon="@drawable/lumen_icon" android:theme="@style/AppTheme" android:allowBackup="false" android:usesCleartextTraffic="false" android:supportsRtl="true">
+        <activity android:name="dev.lumen.chat.MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+        </activity>
+        <activity android:name="dev.lumen.chat.WorkspaceActivity" android:exported="false" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden"/>
+        <activity android:name="dev.lumen.chat.DocumentEditorActivity" android:exported="false" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"/>
+        <activity android:name="dev.lumen.chat.GeometryActivity" android:exported="false"/>
+        <activity android:name="dev.lumen.chat.ArenaActivity" android:exported="false" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"/>
+        <activity android:name="dev.lumen.chat.WorkActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
+        <activity android:name="dev.lumen.chat.RouteActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
+        <activity android:name="dev.lumen.chat.AgentWeatherActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
+        <activity android:name="dev.lumen.chat.AgentMemoryActivity" android:exported="false" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"/>
+        <activity android:name="dev.lumen.chat.ProfileMemoryActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name="dev.lumen.chat.SkillActivity" android:exported="false" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"/>
+        <activity android:name="dev.lumen.chat.SparkAlarmActivity" android:exported="false" android:directBootAware="true"/>
+        <receiver android:name="dev.lumen.chat.SparkAlarmReceiver" android:exported="false" android:directBootAware="true"/>
+        <receiver android:name="dev.lumen.chat.SparkTimerReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"/>
+            </intent-filter>
+        </receiver>
+        <receiver android:name="dev.lumen.chat.SparkAlarmRestoreReceiver" android:exported="false" android:directBootAware="true">
+            <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.TIME_SET"/>
+                <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"/>
+            </intent-filter>
+        </receiver>
+        <service android:name="dev.lumen.chat.SparkAlarmPlaybackService" android:exported="false" android:directBootAware="true" android:foregroundServiceType="systemExempted" android:stopWithTask="false"/>
+        <service android:name="dev.lumen.chat.QuickJsSandboxService" android:exported="false" android:isolatedProcess="true" android:process=":quickjs_sandbox" />
+        <service android:name="dev.lumen.chat.WorkService" android:exported="false" android:foregroundServiceType="dataSync" android:stopWithTask="false"/>
+        <service android:name="dev.lumen.chat.AgentWeatherJobService" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
+        <service android:name="dev.lumen.chat.GenerationService" android:exported="false" android:foregroundServiceType="dataSync" android:stopWithTask="false"/>
+    </application>
+</manifest>

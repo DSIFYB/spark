@@ -1,0 +1,8 @@
+# Spark 1.0 Beta — final APK QA
+
+- Actual production Work/Agent runner/repository fixture tests: 25/25, plus 16/16 static gates. Work executes real selected-document and artifact steps through mock provider, typed plan, explicit stop/addendum/continue, no automatic paid retries, cumulative budget, local CALCULATE evidence, and separate permanent Agent chat.
+- Final integrated Kotlin/Android SDK 35 compilation passed. Actual ARM64 and x86_64 Rust/JNI shared libraries are built, checked for architecture, linker deps and 16 KiB alignment. Repeat build yielded identical bytes. Host Rust and real JVM JNI, 400 parallel operations passed. Physical Android JNI execution not yet verified.
+- Weather and route modules standalone Android compile and mock parsing/limits fixtures pass. No genuine location queries, provider credentials or real API calls were used in QA.
+- Widget prefix, legacy circle and Chromium test: source hidden for intended interactive widget, normal HTML remains exact, sandbox no external requests. No real Samsung WebView execution yet.
+- Final production source SHA manifest unchanged during APK compile. Manifest, app class entries, prior signature continuity, ZIP integrity, permissions, both pinned native binaries and 16 KiB alignment verified. Signed APK SHA256: db88d1961a5e0ce214b0ce7a6d780b2b871a79b25d1d6a54cdb722304905ec24.
+- Release remains a user-test beta: physical Android/One UI foreground/lock/recents/JobScheduler and real Lachuga/Tavily/OSRM/Open-Meteo availability not verified. Existing API costs apply to each explicitly authorized model call. No server, full general autonomous external actions, OCR, full RU/EN language toggle, or unrestricted code execution supplied.

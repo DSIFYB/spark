@@ -1,0 +1,22 @@
+.gradle/
+build/
+app/build/
+local.properties
+*.jks
+*.keystore
+out/
+qa/.tmp/
+resource-check/
+__pycache__/
+
+# Private testing and release inputs
+.env
+.env.*
+*.pem
+*.p12
+*.pfx
+*.key
+*.apk
+*.log
+/out-*/
+/benchmarks/*/results/

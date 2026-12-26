@@ -1,0 +1,18 @@
+# Spark 1.0.9: independent Agent memory / Arena QA
+
+## Agent memory
+
+- Entry: **Agent → menu → Память Agent** (also the scoped Settings row). This native private screen displays only explicitly saved user notes, not inferred facts or a chat log. Create, open, edit or delete individual notes without any model/API call. Viewing is available during an answer; writes atomically require that this Agent chat is idle. Deletion is confirmed and leaves chat history and other notes in place.
+- Legacy hand-written memory appears as one intact, separately editable block. Structured notes are bounded (20 notes, 2,000 UTF-16 code units per note, 12,000 combined), kept in creation order newest first and isolated per configured API endpoint. Global memory off means the current request does not include them. Enabled memory contributes only text under the existing context allowance, never note IDs/timestamps; capacity and current-message priority can truncate or omit notes. Deleting a note does not erase previously sent context or alter history.
+- Local storage tests (`qa/run_agent_memory_checks.sh`): **7 new production-store groups passed** with JVM filesystem doubles; **5 existing Agent storage groups passed**. Actual ChatStore and ContextBuilder were compiled. Checks include exact legacy whitespace/Unicode retention, reopen ADD/EDIT/DELETE, old-state and old-endpoint CAS refusal, eight simultaneous CAS operations with one durable winner, rejected malformed records/IDs and UTF-16, aggregate bounds, interrupted `.new` recovery, no implicit facts, provider and ordinary-project isolation, opt-in and latest-message priority. Storage uses existing Android `AtomicFile` in production and verifies commit by reading the expected data back. These JVM tests do not claim physical crash/restart or disk-failure verification on Android.
+- `qa/ui_agent_memory_checks.py`: two source gates passed for private manifest entry, Agent-only navigation and reload, direct local editing, idle guard and GenerationService staleness revalidation. Geometry-only changes retain the open dialog; reading and editing on a physical phone are not verified.
+
+## Arena
+
+- Local chooser is bounded to current portrait, landscape or narrow-window dimensions. Geometry-only Android configuration changes retain the actual existing result views and running comparison; going Back still cancels work. On unavoidable recreation only prompt and at most three selected model IDs restore, revalidated against live catalog; no saved running paid request, keys, or auto-start.
+- `qa/run_arena_checks.sh` compiles the actual chooser policy and model-comparison runner. Two chooser/state groups (nine reported window dimensions) and five mock-API comparison, failure/cancellation/lease groups passed locally; only synthetic responses. `qa/ui_arena_source_checks.py` passed scoped/private/explicit-send/rotation wiring and budget guards.
+
+## Integration sweep and limits
+
+- All **27** `qa/ui_*checks.py` scripts passed on the 1.0.9 source snapshot: normal chat, attachments and files, Work history and addenda, distinct Agent and mascot, settings/navigation, calculator/cards, web-search privacy/provider scoping, Arena, and bounded non-executable/isolated display. The historical attachment assertion was updated to check the current exact draft owner and activity state at the new direct-import entry point.
+- No connected Android emulator/physical Samsung. These are source guards, production-code JVM tests and controlled mock-API tests. No owner API key, personal notes/records, live API billable calls, live internet provider or actual Android Clock handoff verified here.

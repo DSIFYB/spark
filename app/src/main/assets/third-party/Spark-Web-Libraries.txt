@@ -1,0 +1,5 @@
+Spark Public Page Reader uses the following unmodified Maven Central binaries.
+OkHttp 4.12.0, Copyright Square, Inc., Apache License 2.0; https://square.github.io/okhttp/
+Okio JVM 3.6.0, Copyright Square, Inc., Apache License 2.0; https://square.github.io/okio/
+jsoup 1.24.1, Copyright Jonathan Hedley, MIT License; https://jsoup.org/
+See accompanying license texts.

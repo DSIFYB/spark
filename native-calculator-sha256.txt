@@ -1,0 +1,2 @@
+c792595cd14a680315597b83ecae0d5a8afca76887d4b5a3786b2f249f50def3  app/src/main/jniLibs/arm64-v8a/libspark_calculator_jni.so
+4873a0b9dcc2822b61dd3e027cadb4e9685b9f49f77f70276fb83fa81c28334e  app/src/main/jniLibs/x86_64/libspark_calculator_jni.so

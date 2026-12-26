@@ -1,0 +1,41 @@
+package dev.lumen.chat
+
+import java.io.File
+
+fun main(args:Array<String>){
+    val source=File(args.single()).readText()
+    val last=WorkHostPolicy.initialRoute(null,null,null,"detail","work-A",false,false)
+    check(last.page=="detail"&&last.selected=="work-A"&&last.offset==WorkHostPolicy.OffsetSource.LAST)
+    val restored=WorkHostPolicy.initialRoute(null,"detail","work-B","detail","work-A",false,false)
+    check(restored.selected=="work-B"&&restored.offset==WorkHostPolicy.OffsetSource.SAVED)
+    val notification=WorkHostPolicy.initialRoute("work-C","detail","work-B","detail","work-A",false,false)
+    check(notification.page=="detail"&&notification.selected=="work-C"&&notification.offset==WorkHostPolicy.OffsetSource.NONE)
+    val newChat=WorkHostPolicy.initialRoute(null,"detail","work-B","detail","work-A",true,false)
+    check(newChat.page=="compose"&&newChat.selected==null&&newChat.offset==WorkHostPolicy.OffsetSource.NONE)
+    check("if(isVisible&&!suppressAttachment)attachContent(content)" in source&&"fun hide(){if(!isVisible)return;rememberPosition();pause();isVisible=false;dismissDialogs()}" in source)
+    check("navigate(if(history)WorkDestination.HISTORY else if(agent)WorkDestination.AGENT else WorkDestination.CHAT,null)" in source)
+    check("class WorkActivity : Activity()" in source&&"putExtra(MainActivity.EXTRA_MODE,\"work\")" in source)
+    check(SparkHeaderGeometry.from(320,1f)==SparkHeaderGeometry(true,false,6))
+    check(SparkHeaderGeometry.from(360,1f)==SparkHeaderGeometry(true,false,6))
+    check(SparkHeaderGeometry.from(348,1.2f)==SparkHeaderGeometry(true,false,6))
+    check(SparkHeaderGeometry.from(320,2f)==SparkHeaderGeometry(false,false,6))
+    check(SparkHeaderGeometry.from(411,1.4f)==SparkHeaderGeometry(false,false,6))
+    check(SparkHeaderGeometry.from(600,1f)==SparkHeaderGeometry(true,true,6))
+    val show=source.substringAfter("fun show(request:Intent").substringBefore("fun hide()")
+    check(show.indexOf("suppressAttachment=true")<show.indexOf("showTask(target!!)")&&
+        show.indexOf("suppressAttachment=false")<show.indexOf("retainedContent?.let(attachContent)"))
+    check(show.split("retainedContent?.let(attachContent)").size==2)
+    check("if(!returning&&ready" in show&&"retainedAppearance!=presentationKey()" in show&&"hasKey=false" !in show)
+    check("SparkCompactNavigation.headerGeometry(this)" in source&&"if(geometry.compactModes)" in source)
+    println("PASS 1 — retained Work route and single warm attachment, 360dp shared chrome and scaled fallback; no paid replay")
+    check(WorkHostPolicy.acceptsDocument("draft-a","draft-a","compose"))
+    check(!WorkHostPolicy.acceptsDocument("draft-a","draft-b","compose"))
+    check(!WorkHostPolicy.acceptsDocument("draft-a","draft-a","detail"))
+    check("documentImportDraft=draftId" in source&&"val owner=documentImportDraft;documentImportDraft=null" in source)
+    check("out.putString(\"work_document_import_draft\",documentImportDraft)" in source)
+    check(source.split("WorkHostPolicy.acceptsDocument(owner,draftId,page)").size==3)
+    check("pendingFile?.let{(owner,uri)->pendingFile=null;importDocument(owner,uri)}" in source)
+    check("fun filesPane(onClose:()->Unit):View" in source&&"pane.isAttachedToWindow&&routeKey()==scope" in source)
+    check("checkedCodingWorkspace(task.id,task.conversationId).list()" in source&&"repository.openArtifact(task.id,artifact.id)" in source)
+    println("PASS 2 — picker bound to the exact draft before read/commit and consumed once; file pane actions scoped to attached Work route, actual workspace/artifact checks wired")
+}

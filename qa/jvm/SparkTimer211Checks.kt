@@ -1,0 +1,46 @@
+package dev.lumen.chat
+
+import org.json.JSONObject
+import java.io.File
+
+fun main(args:Array<String>){
+    fun create(text:String)=(AgentTimerIntent.parse(text) as AgentTimerIntent.Command.Create).durationMs
+    check(create("засеки время 5 минут")==300_000L)
+    check(create("засеки время, пять минут")==300_000L)
+    check(create("поставь таймер на 1 час 30 минут")==5_400_000L)
+    check(create("set a timer for 10 seconds")==10_000L)
+    check(AgentTimerIntent.parse("не ставь таймер на 5 минут")==null)
+    check(AgentTimerIntent.parse("как поставить таймер на 5 минут?")==null)
+    check(AgentTimerIntent.parse("сколько осталось")==null)
+    check(AgentTimerIntent.parse("засеки 0 секунд")==AgentTimerIntent.Command.NeedsClarification)
+    check(AgentTimerIntent.parse("засеки 25 часов")==AgentTimerIntent.Command.NeedsClarification)
+    check(AgentTimerIntent.parse("отмени таймер на 5 минут")==AgentTimerIntent.Command.CancelDuration(300_000))
+    check(AgentTimerIntent.parse("отмени все таймеры")==AgentTimerIntent.Command.CancelAll)
+    val a=SparkTimerReceipt("00000000-0000-0000-0000-000000000001",300_000,20_000,320_000,4,true,true)
+    val b=SparkTimerReceipt("00000000-0000-0000-0000-000000000002",60_000,30_000,90_000,4,false,false)
+    check(TimerClock.remaining(a.startedElapsed,a.deadlineElapsed,4,4,40_000)==280_000L)
+    check(TimerClock.remaining(b.startedElapsed,b.deadlineElapsed,4,4,40_000)==50_000L)
+    check(TimerClock.remaining(a.startedElapsed,a.deadlineElapsed,4,4,90_001)==229_999L)
+    check(TimerClock.remaining(b.startedElapsed,b.deadlineElapsed,4,4,90_001)==0L)
+    check(TimerClock.remaining(a.startedElapsed,a.deadlineElapsed,4,5,50_000)==null)
+    check(TimerClock.remaining(a.startedElapsed,a.deadlineElapsed,4,4,1_000)==null)
+    check(SparkTimerReceipt.fromJson(JSONObject(a.toJson().toString()))==a)
+    check(SparkTimerReceipt.fromJson(JSONObject(b.toJson().toString()))==b)
+    check(SparkTimerReceipt.fromJson(a.toJson().put("deadlineElapsed",20_000))==null)
+    println("PASS 1 — direct RU/EN intent, two independent monotonic timers, same-boot persistence/strict receipt, reboot mismatch")
+    val engine=File(args[0]).readText()
+    val receiver=File(args[1]).readText()
+    check("AlarmManager.ELAPSED_REALTIME_WAKEUP" in engine && "SystemClock.elapsedRealtime()" in engine)
+    check("setExactAndAllowWhileIdle(" in engine && "setAndAllowWhileIdle(" in engine && "catch(_:SecurityException)" in engine)
+    check("Phase.SCHEDULING" in engine && "Phase.RUNNING" in engine && "Phase.INTERRUPTED" in engine)
+    check("MAX_ACTIVE=8" in engine && "MAX_RECORDS=4096" in engine && "MAX_CANCEL_RECORDS=8192" in engine)
+    check("PendingIntent.FLAG_IMMUTABLE" in engine && "record.phase!=Phase.RUNNING||r.deadlineElapsed!=deadline||r.bootCount!=bootCount" in engine)
+    check("if(save(c,record.copy(phase=Phase.FINISHED)))alert(c,r)" in engine)
+    check("if(!notifications(c))return" in engine && "Notifications are disabled" in engine)
+    check("if(!r.exact||!exactAllowed(c))" in engine && "Android may delay" in engine)
+    check("putString(key,\"claimed\").commit()" in engine && "store.contains(key)" in engine)
+    check("if(prefs(c).contains(PREFIX+id))" in engine && "validLocalId" in receiver)
+    check("Intent.ACTION_BOOT_COMPLETED" in receiver && "SparkTimers.restore(context)" in receiver)
+    check("ApiClient" !in engine && "GenerationCoordinator" !in engine && "startForeground" !in engine)
+    println("PASS 2 — source audit: bounded independent alarm registration, exact/inexact permission handling, commit before notifying and no cancel replay; no model/foreground service")
+}

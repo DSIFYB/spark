@@ -1,0 +1,5 @@
+{"ordinary_visible_content": "[[SPARK_TOOL]]\n{\"source\":\"d1\",\"tool\":\"document_inspect\"}`? Wait strict JSON only line. I accidentally trailing backtick? Need format:\n[[SPARK_TOOL]]\n{\"source\":\"d1\",\"tool\":\"document_inspect\"}\nStop.\n\n[[SPARK_TOOL]]\n{\"source\":\"d1\",\"tool\":\"document_inspect\"}"}
+{"ordinary_visible_content": "[[SPARK_TOOL]]\n{\"source\":\"d1\",\"tool\":\"document_inspect\"}"}
+{"ordinary_visible_content": "[[SPARK_TOOL]]\n{\"source\":\"d1\",\"start\":1,\"end\":1,\"tool\":\"document_read\"}"}
+{"ordinary_visible_content": "[[SPARK_TOOL]]\n{\"source\":\"d2\",\"tool\":\"document_inspect\"}"}
+{"ordinary_visible_content": "<[[SPARK_TOOL]]>\n{\"start\":1,\"end\":7,\"source\":\"d2\",\"tool\":\"document_read\"}"}
