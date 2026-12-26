@@ -402,6 +402,8 @@ internal object GenerationRunner {
         var assistantCreatedAt = backend.nowMillis()
         val collected = StringBuilder()
         var directTool=false
+        var localChart=false
+        var localChartCommitted=false
         var selectedResearchMode=req.researchMode
         var weatherCard:WeatherChatCard?=null
         var alarmReceipt:SparkAlarmReceipt?=null
@@ -527,6 +529,29 @@ internal object GenerationRunner {
             if(req.thread.temporary&&(req.projectScope!=null||req.memory.isNotBlank()||req.settings.memoryEnabled||req.profile.enabled||
                 req.modeInstruction!=null||req.researchMode!=ResearchMode.OFF||req.messages.any{it.attachments.isNotEmpty()}))
                 throw GenerationScopeFailure("Временный чат не использует файлы, инструменты личной памяти и инструкции проекта.")
+
+            // Same complete-command grammar as the Send preflight. There is
+            // no provider consent/key requirement for this exact local case.
+            // Never consult old messages or bypass explicit research/skill.
+            val affine=OptionalNativeChart.onRequest(req.messages){
+                LocalAffineChart.forTurn(req.thread,req.messages,req.researchMode)
+            }
+            if(affine!=null){
+                directTool=true
+                localChart=true
+                stage="draft"
+                backend.save(req.thread)
+                job.call.check()
+                val answer=affine.answer()
+                commitUser()
+                assistantCreatedAt=backend.nowMillis()
+                collected.append(answer)
+                context=if(affine.en)"Exact local plot · no model request" else "Точный локальный график · без запроса к модели"
+                finalCompleted=true
+                // Publish the full frame only at the durable-answer boundary,
+                // not as a partial string that the UI could reveal as code.
+                return
+            }
 
             val documentTurn=DocumentTurnScope.resolve(req.messages,backend.documentAccess!=null,req.researchMode)
             if(documentTurn.missingLocalSource)
@@ -1898,6 +1923,7 @@ internal object GenerationRunner {
                 }
             }
             var text=collected.toString()
+            if(localChart&&job.call.isCanceled)text=""
             if(generatedImage!=null&&(!finalCompleted||job.call.isCanceled)){
                 discardGeneratedImage()
                 text=""
@@ -1958,9 +1984,10 @@ internal object GenerationRunner {
                 try {
                     // Single assistant persistence path, stable message ID, no retries or
                     // competing onPause/onDestroy final writes.
-                    if(generatedImage!=null)job.call.check()
+                    if(generatedImage!=null||localChart)job.call.check()
                     backend.save(final)
                     durable=final
+                    if(localChart)localChartCommitted=true
                     if(generatedImage!=null){
                         // Stop wins until the final checked save starts; once
                         // the receipt is durably attached, this result is done.
@@ -1977,7 +2004,10 @@ internal object GenerationRunner {
                         scopeInvalidated=true
                         e.authoritative?.let{durable=it}
                     }
-                    failure=if(generatedImage!=null){
+                    failure=if(localChart&&job.call.isCanceled){
+                        text=""
+                        null
+                    }else if(generatedImage!=null){
                         discardGeneratedImage()
                         text=""
                         if(job.call.isCanceled)"Генерация изображения остановлена. Запрос не повторён."
@@ -1997,7 +2027,7 @@ internal object GenerationRunner {
             if(text.isBlank())partial.clear()
             if(stagedArtifacts.isNotEmpty())discardStagedArtifacts()
             if(generatedImage!=null)discardGeneratedImage()
-            ledger.finish(job,durable,text,context,failure,job.call.isCanceled&&!imageCommitted,usage,sent,scopeInvalidated,answerCitations)
+            ledger.finish(job,durable,text,context,failure,job.call.isCanceled&&!imageCommitted&&!localChartCommitted,usage,sent,scopeInvalidated,answerCitations)
         }
     }
 }

@@ -1685,8 +1685,10 @@ class MainActivity : Activity() {
                 val widgetExpected=ChatCapabilities.shouldPresentWidget(unsaved.thread.messages)
                 val sourceOnly=ChatCapabilities.sourceOnly(unsaved.thread.messages)
                 val bindings=unsaved.webCitations
+                val localChart=LocalAffineChart.matchesReply(unsaved.thread.messages,unsaved.text)
                 val refs=addMarkdown(story,unsaved.text,"unsaved-${unsaved.id}",widgetExpected,sourceOnly,
-                    bindings.mapValues{WebCitationEvidence.label(it.value,bindings)},bindings,chartExpected=OptionalNativeChart.requested(unsaved.thread.messages))
+                    bindings.mapValues{WebCitationEvidence.label(it.value,bindings)},bindings,
+                    chartExpected=localChart||OptionalNativeChart.requested(unsaved.thread.messages),inspectChart=localChart)
                 val actions=row()
                 actions.addView(icon("copy",tr("Копировать несохранённый ответ","Copy unsaved answer"),tint=colors.muted){copyText(unsaved.text)},lp(dp(48),dp(48)))
                 if(!chat.temporary)actions.addView(icon("note",tr("Исходник и рабочее пространство","Source and workspace"),tint=colors.muted){openAnswerWorkspace(unsaved.text,widgetExpected,sourceOnly)},lp(dp(48),dp(48)))
@@ -1982,7 +1984,9 @@ class MainActivity : Activity() {
             val citationLabels=bindings.mapValues{WebCitationEvidence.label(it.value,bindings)}
             val cited=linkedSetOf<String>()
             fun showAnswer(){
-                cited.addAll(addMarkdown(parent,msg.text,msg.id,widgetExpected,sourceOnly,citationLabels,bindings,smoothReply,chartExpected=OptionalNativeChart.requested(preceding)))
+                val localChart=msg.answerPassport==null&&LocalAffineChart.matchesReply(preceding,msg.text)
+                cited.addAll(addMarkdown(parent,msg.text,msg.id,widgetExpected,sourceOnly,citationLabels,bindings,smoothReply,
+                    chartExpected=localChart||OptionalNativeChart.requested(preceding),inspectChart=localChart))
             }
             fun textForCopy()=CitationPresentation.markdown(msg.text,citationLabels,widgetExpected,
                 unavailable=tr("источник недоступен","source unavailable"),projectUnknown=!sourceOnly).text
@@ -2621,7 +2625,7 @@ class MainActivity : Activity() {
     private fun addMarkdown(parent:LinearLayout,text:String,messageId:String,widgetExpected:Boolean=false,sourceOnly:Boolean=false,
                             citationLabels:Map<String,String> = emptyMap(),
                             citationBindings:Map<String,WebSource> = emptyMap(),
-                            smoothReply:SavedReplyReveal?=null,chartExpected:Boolean=false):Set<String>{
+                            smoothReply:SavedReplyReveal?=null,chartExpected:Boolean=false,inspectChart:Boolean=false):Set<String>{
         val citations=linkedSetOf<String>()
         fun prose(raw:String,reveal:SavedReplyReveal?=null){
             val part=CitationPresentation.prose(raw,if(sourceOnly)emptyMap() else citationLabels,
@@ -2656,7 +2660,7 @@ class MainActivity : Activity() {
                 val chart=if(block.closed)OptionalNativeChart.safely{NativeChartProtocol.parse(block.code)} else null
                 if(chart==null)addWidgetStatus(parent,if(block.closed)tr("График недоступен: неверные данные","Chart unavailable: invalid data") else tr("График не завершён","Chart incomplete"))
                 else if(seenCharts.add(chart)){
-                    val plot=OptionalNativeChart.safely{NativeChartView.make(this,chart,darkMode)}
+                    val plot=OptionalNativeChart.safely{NativeChartView.make(this,chart,darkMode,inspectChart)}
                     if(plot==null)addWidgetStatus(parent,tr("График недоступен","Chart unavailable"))
                     else parent.addView(plot,ww())
                 }
@@ -5918,6 +5922,7 @@ class MainActivity : Activity() {
         val mode=if(consumeDraft)researchModeNext else ResearchMode.OFF
         if(mode==ResearchMode.DEEP)return false
         if(mode==ResearchMode.OFF&&isolatedAgentAction(chat,messages,consumeDraft))return true
+        if(OptionalNativeChart.onRequest(messages){LocalAffineChart.forTurn(chat,messages,mode)}!=null)return true
         val parsed=DirectToolIntent.parse(messages)
         // A public location stated in the actual user turn is sufficient; the
         // same exact parser/guard is used by GenerationRunner before network.

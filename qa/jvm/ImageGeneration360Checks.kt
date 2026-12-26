@@ -55,7 +55,7 @@ fun main(){
     check(SparkImageIntent.brief(russian)==brief)
     check(SparkImageIntent.brief("Можешь нарисовать кота?")=="кота?")
     check(SparkImageIntent.brief("Can you draw a fox?")=="a fox?")
-    val notImage=listOf("Draw an SVG of a pelican riding a bicycle","Нарисуй окружность радиуса 5",
+    val notImage=listOf("Draw an SVG of a pelican riding a bicycle.","Нарисуй окружность радиуса 5",
         "Draw a circle with radius 5","Нарисуй интерактивный график","Нарисуй: код на HTML",
         "Объясни, как «нарисуй осла» должно работать","Нарисуй вид, не используй генератор",
         "Создай картинку из https://local.invalid/secret","Сгенерируй картинку по приложенному файлу",

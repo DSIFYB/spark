@@ -31,6 +31,35 @@ internal object NativeChartGeometry {
         is NativeChartProtocol.Bar->if(percent&&chart.percentToggle)Domain(0.0,100.0)
             else domain(chart.bars.map{it.value.value},zero=true)
     }
+    data class Tick(val value:Double,val fraction:Double,val label:String)
+    fun axis(domain:Domain):List<Tick> = domain.ticks().map{Tick(it,domain.at(it),axisLabel(it))}
+
+    /** Canvas aligns end labels inward, and interior labels around the tick.
+     * The previous full-spacing widths could overlap the neighbor's half
+     * width. Allocate disjoint maximum label intervals instead. Axis
+     * readability degrades by dropping *labels*, never data or grid ticks. */
+    data class LabelSlot(val index:Int,val anchor:Float,val width:Float,val align:Int) {
+        val left:Float get()=anchor-width*when(align){-1->0f;1->1f;else->.5f}
+        val right:Float get()=left+width
+    }
+    fun lineLabels(plotWidth:Float,textSize:Float,gap:Float):List<LabelSlot> {
+        if(!plotWidth.isFinite()||plotWidth<=0f||!textSize.isFinite()||textSize<=0f||!gap.isFinite()||gap<0f)
+            return emptyList()
+        val intervals=when{
+            (plotWidth/4-gap)*.65f>=textSize*1.35f->4
+            (plotWidth/2-gap)*.65f>=textSize*1.35f->2
+            else->1
+        }
+        val step=plotWidth/intervals
+        val available=(step-gap.coerceAtMost(step/4)).coerceAtLeast(0f)
+        return (0..intervals).map { i ->
+            val align=when(i){0->-1;intervals->1;else->0}
+            // With just two end labels they face each other, not an
+            // interior half-label; reserve at most half the width each.
+            val width=available*if(intervals==1).5f else if(align==0).7f else .65f
+            LabelSlot(i*4/intervals,if(i==intervals)plotWidth else i*step,width,align)
+        }
+    }
     fun axisLabel(v:Double):String{
         if(v==0.0)return "0"
         val n=BigDecimal.valueOf(v).round(MathContext(10)).stripTrailingZeros()

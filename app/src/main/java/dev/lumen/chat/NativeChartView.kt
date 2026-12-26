@@ -9,6 +9,7 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import android.util.TypedValue
 import kotlin.math.abs
@@ -19,7 +20,7 @@ import kotlin.math.min
 /** Native drawing with standard accessible controls. Exact data is available
  * in ordinary selectable text, including when a screen reader is active. */
 internal object NativeChartView {
-    fun make(context:Context,chart:NativeChartProtocol.Chart,dark:Boolean):View{
+    fun make(context:Context,chart:NativeChartProtocol.Chart,dark:Boolean,inspectPoints:Boolean=false):View{
         val p=SparkDesignTokens.palette(dark)
         val dm=context.resources.displayMetrics
         fun dp(n:Int)=(n*dm.density+.5f).toInt()
@@ -37,6 +38,30 @@ internal object NativeChartView {
         val plot=Plot(context,chart,p)
         add(plot)
         chart.xLabel?.let{add(text(it,13f,color=p.muted).apply{gravity=Gravity.END})}
+        if(inspectPoints&&chart is NativeChartProtocol.Line){
+            val value=text("",14f,SparkDesignTokens.Type.MEDIUM).apply{
+                accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }
+            fun select(index:Int){
+                val point=chart.points[index]
+                plot.selectedPoint=index
+                value.text="${chart.xLabel} = ${point.x.text}   ·   ${chart.yLabel} = ${point.y.text}"
+            }
+            select(0)
+            add(value)
+            add(SeekBar(context).apply {
+                max=chart.points.lastIndex
+                progress=0
+                keyProgressIncrement=1
+                minimumHeight=dp(48)
+                contentDescription=tr("Выбрать точку графика","Select a chart point")
+                setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+                    override fun onStartTrackingTouch(bar:SeekBar)=Unit
+                    override fun onStopTrackingTouch(bar:SeekBar)=Unit
+                    override fun onProgressChanged(bar:SeekBar,progress:Int,fromUser:Boolean)=select(progress)
+                })
+            })
+        }
 
         var percent=false
         var expanded=false
@@ -97,10 +122,24 @@ internal object NativeChartView {
         private val dm=resources.displayMetrics
         private val density=dm.density
         private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
+        private val path=Path()
         private val face=SparkTypography.ui(context)
         private val line=SparkTypography.ui(context,SparkDesignTokens.Type.MEDIUM)
         private val en=SparkLocale.isEnglish(context)
         private val textPx get()=TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,12f,dm)
+        // Immutable chart/axis arithmetic: do not format BigDecimal ticks or
+        // recompute domain on every redraw, point drag or accessibility pass.
+        private val lineX=(chart as? NativeChartProtocol.Line)?.let(NativeChartGeometry::x)
+        private val lineTicks=lineX?.let(NativeChartGeometry::axis).orEmpty()
+        private val valueY=NativeChartGeometry.y(chart)
+        private val valueTicks=NativeChartGeometry.axis(valueY)
+        private val percentY by lazy(LazyThreadSafetyMode.NONE){NativeChartGeometry.y(chart,true)}
+        private val percentTicks by lazy(LazyThreadSafetyMode.NONE){NativeChartGeometry.axis(percentY)}
+        private val percentValues by lazy(LazyThreadSafetyMode.NONE){
+            (chart as? NativeChartProtocol.Bar)?.let{bar->bar.bars.map{bar.percent(it) to bar.percentText(it)}}.orEmpty()
+        }
+        var selectedPoint:Int?=null
+            set(value){if(field!=value){field=value;invalidate()}}
         var percent=false
             set(v){field=v&&chart is NativeChartProtocol.Bar&&chart.percentToggle;describe();invalidate()}
         init{importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_YES;describe()}
@@ -124,24 +163,23 @@ internal object NativeChartView {
         override fun onDraw(canvas:Canvas){
             super.onDraw(canvas)
             val w=width.toFloat();val h=height.toFloat()
-            val y=NativeChartGeometry.y(chart,percent)
+            val y=if(percent)percentY else valueY
+            val yTicks=if(percent)percentTicks else valueTicks
             paint.textSize=textPx;paint.typeface=face
-            val yStrings=y.ticks().map{NativeChartGeometry.axisLabel(it)}
-            val gutter=min(w*.38f,yStrings.maxOf{paint.measureText(it)}+12*density)
+            val gutter=min(w*.38f,yTicks.maxOf{paint.measureText(it.label)}+12*density)
             val x0=max(28*density,gutter);val x1=w-8*density
             val top=textPx*.8f;val bottom=h-textPx*1.95f
             if(x1-x0<40*density||bottom-top<40*density)return
             fun sx(v:Double)=(x0+(x1-x0)*v).toFloat()
             fun sy(v:Double)=(bottom-(bottom-top)*y.at(v)).toFloat()
             paint.strokeWidth=density
-            for((i,tick) in y.ticks().withIndex()){
-                val at=sy(tick)
-                val label=yStrings[i]
-                paint.color=if(tick==0.0)p.muted else p.line;paint.style=Paint.Style.STROKE
+            for(tick in yTicks){
+                val at=sy(tick.value)
+                paint.color=if(tick.value==0.0)p.muted else p.line;paint.style=Paint.Style.STROKE
                 canvas.drawLine(x0,at,x1,at,paint)
-                text(canvas,label,x0-6*density,(at+textPx*.33f).coerceIn(textPx,h-textPx),Paint.Align.RIGHT,x0-8*density)
+                text(canvas,tick.label,x0-6*density,(at+textPx*.33f).coerceIn(textPx,h-textPx),Paint.Align.RIGHT,x0-8*density)
             }
-            if(y.low<0&&y.high>0&&!y.ticks().any{it==0.0}){
+            if(y.low<0&&y.high>0&&yTicks.none{it.value==0.0}){
                 paint.style=Paint.Style.STROKE;paint.color=p.muted
                 canvas.drawLine(x0,sy(0.0),x1,sy(0.0),paint)
             }
@@ -151,20 +189,20 @@ internal object NativeChartView {
             val available=x1-x0
             when(chart){
                 is NativeChartProtocol.Line->{
-                    val xs=NativeChartGeometry.x(chart)
+                    val xs=checkNotNull(lineX)
                     if(xs.low<0&&xs.high>0){
                         paint.color=p.muted;val at=sx(xs.at(0.0));canvas.drawLine(at,top,at,bottom,paint)
                     }
-                    val ticks=xs.ticks()
-                    val labelWidth=(available/4).coerceAtLeast(1f)
-                    for((i,tick) in ticks.withIndex()){
-                        val px=sx(xs.at(tick))
-                        paint.color=p.muted;paint.strokeWidth=density
+                    for(tick in lineTicks){
+                        val px=sx(tick.fraction)
+                        paint.color=p.muted;paint.strokeWidth=density;paint.style=Paint.Style.STROKE
                         canvas.drawLine(px,bottom,px,bottom+4*density,paint)
-                        val align=when(i){0->Paint.Align.LEFT;4->Paint.Align.RIGHT;else->Paint.Align.CENTER}
-                        text(canvas,NativeChartGeometry.axisLabel(tick),px,bottom+textPx*1.45f,align,labelWidth)
                     }
-                    val path=Path()
+                    for(slot in NativeChartGeometry.lineLabels(available,textPx,3*density)){
+                        val align=when(slot.align){-1->Paint.Align.LEFT;1->Paint.Align.RIGHT;else->Paint.Align.CENTER}
+                        text(canvas,lineTicks[slot.index].label,x0+slot.anchor,bottom+textPx*1.45f,align,slot.width)
+                    }
+                    path.rewind()
                     for((i,point) in chart.points.withIndex()){
                         val px=sx(xs.at(point.x.value));val py=sy(point.y.value)
                         if(i==0)path.moveTo(px,py) else path.lineTo(px,py)
@@ -173,6 +211,11 @@ internal object NativeChartView {
                     canvas.drawPath(path,paint)
                     paint.style=Paint.Style.FILL
                     for(point in chart.points)canvas.drawCircle(sx(xs.at(point.x.value)),sy(point.y.value),3.3f*density,paint)
+                    val selected=selectedPoint?.let{chart.points.getOrNull(it)}
+                    if(selected!=null){
+                        paint.style=Paint.Style.STROKE;paint.color=p.ink;paint.strokeWidth=1.5f*density
+                        canvas.drawCircle(sx(xs.at(selected.x.value)),sy(selected.y.value),5.5f*density,paint)
+                    }
                 }
                 is NativeChartProtocol.Bar->{
                     val count=chart.bars.size
@@ -180,7 +223,7 @@ internal object NativeChartView {
                     val step=ceil((textPx*3.4f)/labelWidth).toInt().coerceAtLeast(1)
                     for((i,item) in chart.bars.withIndex()){
                         val edges=NativeChartGeometry.barEdges(i,count)
-                        val value=if(percent)chart.percent(item)else item.value.value
+                        val value=if(percent)percentValues[i].first else item.value.value
                         val base=sy(0.0);val end=sy(value)
                         paint.color=p.highlight;paint.style=Paint.Style.FILL
                         // Zero remains zero, rather than inventing a visible height.
@@ -188,7 +231,7 @@ internal object NativeChartView {
                         // Small series carry their exact value right at the bar.
                         // Long numbers still remain intact in the Data panel.
                         if(count<=6){
-                            val valueLabel=if(percent)chart.percentText(item) else item.value.text
+                            val valueLabel=if(percent)percentValues[i].second else item.value.text
                             val center=sx(NativeChartGeometry.barCenter(i,count))
                             paint.textSize=textPx;paint.typeface=line
                             val labelSpace=labelWidth-4*density

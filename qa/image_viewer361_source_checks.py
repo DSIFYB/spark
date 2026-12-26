@@ -1,14 +1,24 @@
 #!/usr/bin/env python3
 """Wiring checks only: Android gesture dispatch/SAF/chooser needs a device."""
 from pathlib import Path
+import re
 import xml.etree.ElementTree as ET
 
 root=Path(__file__).resolve().parents[1]
 src=root/"app/src/main/java/dev/lumen/chat"
 android="{http://schemas.android.com/apk/res/android}"
 manifest=ET.parse(root/"app/src/main/AndroidManifest.xml").getroot()
-assert manifest.get(android+"versionCode")=="62"
-assert manifest.get(android+"versionName")=="3.6.1"
+# Keep the viewer regression active after 3.6.1; reject downgrades and
+# mismatched version metadata rather than pinning every future build to 62.
+version=(manifest.get(android+"versionCode"),manifest.get(android+"versionName"))
+core=re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:[-+][A-Za-z0-9._-]+)?",version[1] or "")
+assert version[0] and version[0].isdigit() and int(version[0])>=62
+assert core and tuple(map(int,core.groups()))>=(3,6,1)
+gradle=(root/"app/build.gradle.kts").read_text()
+assert re.findall(r"^\s*versionCode\s*=\s*(\d+)\s*$",gradle,re.M)==[version[0]]
+assert re.findall(r'^\s*versionName\s*=\s*"([^"\n]+)"\s*$',gradle,re.M)==[version[1]]
+builder=(root/"build-cli.sh").read_text()
+assert re.findall(r"--version-code\s+(\d+)\s+--version-name\s+(\S+)",builder)==[version]
 app=manifest.find("application")
 viewer=next(e for e in app.findall("activity") if e.get(android+"name")=="dev.lumen.chat.SparkImageViewerActivity")
 provider=next(e for e in app.findall("provider") if e.get(android+"name")=="dev.lumen.chat.SparkImageShareProvider")
