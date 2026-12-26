@@ -181,3 +181,10 @@ Android-декодирование, атомарный файл) → `Generation
 ### 3.9.0: retention не является разрешением на просмотр изображения
 
 - `ChatStore.pruneGeneratedImages` → `generatedImageRetentionIds` → `readImageRetentionRecord`: при cold-start/точечной уборке проверка ограниченной сырой записи с strict UTF-8 и `ApiWireJson`, сохранение известного UUID из неподдерживаемой квитанции и отказ от уборки при неопределимой ссылке. `SparkImageTarget`, `GeneratedImageStore.load`, экспорт и share продолжают проверять строгую квитанцию и SHA. Обычная UI-читалка и формат истории не меняются, уже потерянные при полном rewrite неизвестные поля не реконструируются. [Отчёт](QA_RELIABILITY_390_RU.md).
+
+## 4.0.1 · документы, проекты и визуализация
+
+- `ChatArtifactIntent.isInsideQuote` обрабатывает вложенные цитаты. `WorkDeliverables.requested` связывает глагол с форматами. `WorkPlan.parse` проверяет набор целей до исполнения.
+- `WorkActivity.openCodingWorkspace` передаёт системному диалогу идентификатор задачи и хеш состава папки. `ProjectArchive.create` повторно проверяет список и байты. `ExportStaging.writeVerifiedBytes` читает результат через выбранный URI. Запрос APK в режиме кода обрабатывает `WorkRunner.runCoding`. В приложение не встроены SDK и Gradle.
+- `LocalAffineChart.forTurn` ограничивает локальные ответы. `StaticAffinePlot` строит статический SVG для явно заданных целочисленных точек на прямой. Старый интерактивный формат spark-chart сохраняется. `InlineWidgetMarkup` остаётся общей оболочкой для SVG.
+- `qa/complex401` запускается отдельно от живых тестов. Обновлённые проверки NIST и геометрии находятся в QA и не меняют ответы провайдеров.

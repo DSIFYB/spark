@@ -5,7 +5,7 @@ from playwright.sync_api import sync_playwright
 from score_visual_v3 import score, score_graph, score_snapshots
 
 # Convert displayed coordinates to root viewBox units. Include ancestor and CSS transforms.
-SNAPSHOT = """authored => {
+SNAPSHOT = r"""authored => {
  const roots=document.querySelectorAll('svg');
  if(roots.length!==1)throw Error('expected one SVG');
  const svg=roots[0], children=[], box=svg.getBoundingClientRect();
@@ -41,9 +41,21 @@ SNAPSHOT = """authored => {
     const pts=Array.from(e.points,p=>point(p.x,p.y));
     for(let i=1;i<pts.length;i++)line(pts[i-1],pts[i]);
    }
-   if(tag==='path' && /^M[^a-z]+L[^a-z]+$/i.test(e.getAttribute('d').trim())){
-    const p=e.getPointAtLength(0),q=e.getPointAtLength(e.getTotalLength());
-    line(point(p.x,p.y),point(q.x,q.y));
+   if(tag==='path'){
+    // Chromium serializes the computed path with explicit commands.
+    // Never approximate a bent path by the chord between its endpoints.
+    const d=style.d.match(/^path\("([^"]+)"\)$/)?.[1];
+    if(!d || /[a-df-gi-kn-uw-z]/i.test(d))continue;
+    let x=0,y=0;
+    for(const segment of d.match(/[mlhv][^mlhv]*/gi)||[]){
+     const cmd=segment[0], op=cmd.toUpperCase(), relative=cmd!==op;
+     const values=segment.slice(1).trim().split(/[ ,]+/).map(Number);
+     if(!values.every(Number.isFinite)||values.length!==('HV'.includes(op)?1:2))break;
+     const start=point(x,y);
+     if(op!=='V')x=values[0]+(relative?x:0);
+     if(op!=='H')y=values.at(-1)+(relative?y:0);
+     if(op!=='M')line(start,point(x,y));
+    }
    }
   }
  }
@@ -58,9 +70,9 @@ def authored_markup(wrapped):
     if wrapped.count(hook)!=1:raise ValueError("unverified authored geometry: fitting hook not unique")
     return wrapped.replace(hook,"if(!b)return;\n  /* QA: preserve authored geometry */\n  const rect=b.getBoundingClientRect();",1)
 
-def inspect(browser,run,case,negative=False,authored=False):
+def inspect(browser,run,case,negative=False,authored=False,reverse=False):
     checks,details={},{}
-    for width,dark in [(320,False),(411,True)]:
+    for width,dark in [(320,reverse),(411,not reverse)]:
         theme='dark' if dark else 'light'
         ctx=browser.new_context(viewport=dict(width=width,height=820),color_scheme=theme,
                                 offline=True,service_workers='block',accept_downloads=False)
@@ -116,7 +128,7 @@ def inspect(browser,run,case,negative=False,authored=False):
             checks.update({f'{width}_{k}':v for k,v in c.items()})
             details[theme]=d
             height=page.evaluate('Math.min(innerHeight,window.__lumenWidgetHeight+8)')
-            if not authored:page.screenshot(path=str(run/f'{case}-{theme}.png'),clip=dict(x=0,y=0,width=width,height=height))
+            if not authored:page.screenshot(path=str(run/f'{case}-{theme}{width if reverse else ""}.png'),clip=dict(x=0,y=0,width=width,height=height))
         finally:
             ctx.close()
     return checks,details

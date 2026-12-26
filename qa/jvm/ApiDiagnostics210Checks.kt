@@ -27,6 +27,7 @@ private class DiagnosticHttp(url:URL, private val status:Int=200,
     override fun usingProxy()=false
     override fun setRequestProperty(key:String,value:String){}
     override fun getResponseCode()=status
+    fun payload()=JSONObject(raw.toString("UTF-8"))
     override fun getOutputStream()=raw
     override fun getContentType()=mime
     override fun getInputStream()=inputOverride?:ByteArrayInputStream(bodyText.toByteArray())
@@ -176,16 +177,22 @@ private fun verifyFailureBoundaries(){
     check(d.start())
     fun failure(status:Int,json:String,kind:String,effort:String?=null) {
         var requests=0
-        val api=OpenAiTransport{url->requests++;DiagnosticHttp(url,status,json)}
+        lateinit var http:DiagnosticHttp
+        val api=OpenAiTransport{url->requests++;DiagnosticHttp(url,status,json).also{http=it}}
         val error=runCatching{api.stream(cfg,"gpt-test",messages,effort){}}.exceptionOrNull()
         check(requests==1 && error is ApiException && d.classify(error,status).name==kind)
         check(BODY_SECRET !in error.message.orEmpty())
+        if(status==502||status==504){
+            val payload=http.payload()
+            check(payload.getString("model")=="gpt-test"&&payload.getString("reasoning_effort")=="high")
+        }
     }
     failure(429,"""{"error":{"code":"insufficient_quota","message":"$BODY_SECRET"}}""","HTTP_QUOTA")
     failure(429,"""{"error":{"message":"insufficient_quota"}}""","HTTP_RATE_LIMIT")
     failure(422,"""{"error":{"param":"reasoning_effort","code":"unsupported_value"}}""","UNSUPPORTED_REASONING","high")
+    failure(502,"{}","HTTP_SERVER","high")
     failure(503,"{}","HTTP_SERVER")
-    failure(504,"{}","TIMEOUT")
+    failure(504,"{}","TIMEOUT","high")
     failure(200,"""{"choices":[{"message":{"content":"$BODY_SECRET"},"finish_reason":"tool_calls"}]}""","MALFORMED_TOOL")
     failure(200,"""{"choices":[{"message":{"content":"ok","tool_calls":{}}}]}""","MALFORMED_TOOL")
     var attempts=0
@@ -214,6 +221,7 @@ private fun verifyFailureBoundaries(){
     }
     val raw=d.stopSnapshot()!!
     check(listOf(BODY_SECRET,KEY_SECRET,PROMPT_SECRET).none{it in raw})
+    for(status in listOf(502,504))check(JSONObject(raw).rows().single{it.optInt("http_status")==status}.getString("sent_reasoning_effort")=="high")
     check(JSONObject(raw).rows().any{it.optString("error")=="timeout" && it.optString("failure_stage")=="during_delivery"})
     check(JSONObject(raw).rows().filter{it.optString("error")!="timeout"}.takeLast(4).all{it.getString("error")=="malformed_tool"})
     println("PASS quota/rate/effort/timeout/server and malformed JSON/SSE tool calls, zero dispatch, no replay or private logs")

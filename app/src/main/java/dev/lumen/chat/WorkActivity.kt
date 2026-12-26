@@ -221,7 +221,7 @@ internal class WorkController(private val host:Activity,private val attachConten
     private var draftParentId:String?=null
     private var exportTask:String?=null
     private var exportArtifact:String?=null
-    private data class CodingFileTarget(val taskId:String,val workId:String,val path:String,val sha256:String)
+    private data class CodingFileTarget(val taskId:String,val workId:String,val path:String,val sha256:String,val archive:Boolean=false)
     private var codingExport:CodingFileTarget?=null
     private var pendingCodingExport:Pair<CodingFileTarget,Uri>?=null
     private data class CodingImportTarget(val taskId:String,val workId:String)
@@ -304,7 +304,7 @@ internal class WorkController(private val host:Activity,private val attachConten
             val work=state.getString("coding_export_work")?.takeIf(::validLocalId)
             val path=state.getString("coding_export_path")?.takeIf{it.isNotBlank()&&it.length<=256}
             val digest=state.getString("coding_export_digest")?.takeIf{it.matches(Regex("[a-f0-9]{64}"))}
-            if(task!=null&&work!=null&&path!=null&&digest!=null)codingExport=CodingFileTarget(task,work,path,digest)
+            if(task!=null&&work!=null&&path!=null&&digest!=null)codingExport=CodingFileTarget(task,work,path,digest,state.getBoolean("coding_export_archive"))
             val importTask=state.getString("coding_import_task")?.takeIf(::validLocalId)
             val importWork=state.getString("coding_import_work")?.takeIf(::validLocalId)
             if(importTask!=null&&importWork!=null)codingImport=CodingImportTarget(importTask,importWork)
@@ -366,7 +366,7 @@ internal class WorkController(private val host:Activity,private val attachConten
         out.putString("work_document_import_draft",documentImportDraft)
         codingExport?.let{
             out.putString("coding_export_task",it.taskId);out.putString("coding_export_work",it.workId)
-            out.putString("coding_export_path",it.path);out.putString("coding_export_digest",it.sha256)
+            out.putBoolean("coding_export_archive",it.archive);out.putString("coding_export_path",it.path);out.putString("coding_export_digest",it.sha256)
         }
         codingImport?.let{out.putString("coding_import_task",it.taskId);out.putString("coding_import_work",it.workId)}
         selected?.let { out.putString("work_addition_draft",additionDrafts[it]) }
@@ -2552,6 +2552,15 @@ internal class WorkController(private val host:Activity,private val attachConten
                     listing.removeAllViews()
                     files.onSuccess{stored->
                         if(stored.isEmpty())listing.addView(label(tr("В этой папке пока нет файлов.","This workspace is empty."),13f,colors.muted),ww())
+                        if(stored.isNotEmpty()){
+                            val revision=ProjectArchive.revision(stored)
+                            listing.addView(codingAction(tr("Сохранить исходники в ZIP","Export sources as ZIP"),
+                                tr("Все файлы этой папки (${stored.size}). Для APK нужна внешняя сборка с Android SDK.",
+                                   "All files in this workspace (${stored.size}). APK builds require an external Android SDK.")){
+                                panel.sheet.dismiss()
+                                exportCodingFile(CodingFileTarget(task.id,task.conversationId,"sources.zip",revision,true))
+                            },ww())
+                        }
                         workspaceFileTree(listing,stored,
                             {file->panel.sheet.dismiss();openCodingSource(task,file.path,file.sha256)},
                             {file->panel.sheet.dismiss();exportCodingFile(CodingFileTarget(task.id,task.conversationId,file.path,file.sha256))})
@@ -2768,7 +2777,7 @@ internal class WorkController(private val host:Activity,private val attachConten
         codingExport=target
         try{
             startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{
-                addCategory(Intent.CATEGORY_OPENABLE);type="application/octet-stream"
+                addCategory(Intent.CATEGORY_OPENABLE);type=if(target.archive)"application/zip" else "application/octet-stream"
                 putExtra(Intent.EXTRA_TITLE,target.path.substringAfterLast('/'))
             },CODING_EXPORT)
         }catch(_:Exception){codingExport=null;toast(tr("Не удалось выбрать место сохранения","Could not choose a save location"))}
@@ -2777,8 +2786,9 @@ internal class WorkController(private val host:Activity,private val attachConten
         if(uri.scheme!="content")return
         disk.execute{
             val saved=runCatching{
-                val bytes=checkedCodingWorkspace(target.taskId,target.workId).readBytes(target.path)
-                check(codingDigest(bytes)==target.sha256)
+                val workspace=checkedCodingWorkspace(target.taskId,target.workId)
+                val bytes=if(target.archive)ProjectArchive.create(workspace,target.sha256)
+                    else workspace.readBytes(target.path).also{check(codingDigest(it)==target.sha256)}
                 ExportStaging.writeVerifiedBytes(bytes,openDestination={contentResolver.openOutputStream(uri,"wt")},
                     readDestination={contentResolver.openInputStream(uri)})
             }

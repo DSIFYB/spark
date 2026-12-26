@@ -148,8 +148,24 @@ internal data class ChatArtifactIntent(
         private val educationalSubordinate=Regex("""${B}(?:как\s+(?:создать|сделать|оформить|сохранить|экспортировать|написать)|по\s+(?:созданию|сохранению|оформлению|экспорту)|how\s+to\s+(?:create|make|save|export|write))${E}""",RegexOption.IGNORE_CASE)
         internal fun isInsideQuote(text:String,at:Int):Boolean=insideQuote(text,at)
         private fun insideQuote(text:String,at:Int):Boolean{
-            val prefix=text.substring(0,at)
-            return prefix.count{it=='«'}>prefix.count{it=='»'}||prefix.count{it=='“'}>prefix.count{it=='”'}||prefix.count{it=='"'}%2!=0||prefix.count{it=='`'}%2!=0
+            // “ is both a German closer and an English opener. A closer
+            // takes precedence, including inside nested guillemets.
+            val closing=StringBuilder()
+            var escaped=false
+            for(i in 0 until at){
+                val c=text[i]
+                if(escaped){escaped=false;continue}
+                if(c=='\\'){escaped=true;continue}
+                if(closing.lastOrNull()==c){closing.deleteCharAt(closing.lastIndex);continue}
+                if(closing.lastOrNull()=='`')continue
+                when(c){
+                    '«'->closing.append('»')
+                    '„'->closing.append('“')
+                    '“'->closing.append('”')
+                    '"','`'->closing.append(c)
+                }
+            }
+            return closing.isNotEmpty()
         }
         /** "Запиши ... как JSON-массив" asks for inline representation, not
          * necessarily saving. Require a real file indicator for this verb and

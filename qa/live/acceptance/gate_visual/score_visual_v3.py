@@ -78,10 +78,15 @@ def score_graph(t, *, browser=False):
         return False
     checks['tick_labels_x_0_to_4']=all(label_at(i,'x',x0+i*sx) for i in range(5))
     checks['tick_labels_y_2_to_8']=all(label_at(i,'y',y0-i*sy) for i in (2,4,6,8))
+    # Labels alone allow a shifted scale. Require actual ticks or grid lines.
+    checks['x_ticks']=all(any(abs(x-X)<tol and abs(x-x0-i*sx)<tol and
+        min(y,Y)-tol<=y0<=max(y,Y)+tol and abs(y-Y)>tol for x,y,X,Y in segments) for i in range(1,5))
+    checks['y_ticks']=all(any(abs(y-Y)<tol and abs(y-y0+i*sy)<tol and
+        min(x,X)-tol<=x0<=max(x,X)+tol and abs(x-X)>tol for x,y,X,Y in segments) for i in (2,4,6,8))
     bounds=[]
     for seg in segments:
         dist=[line_dist(seg,p) for p in points]
-        if all(d<=tol and -.005<=f<=1.005 for d,f in dist):bounds.append({'segment':seg,'distances':[round(d,5) for d,_ in dist]})
+        if all(d<=min(tol,.05) and -.005<=f<=1.005 for d,f in dist):bounds.append({'segment':seg,'distances':[round(d,5) for d,_ in dist]})
     checks['actual_slope_line_through_all_five']=bool(bounds)
     return checks,{'points':points,'axis_origin':[x0,y0],'svg_units_per_axis_unit':[sx,sy],'line_candidates':bounds,'tolerance':tol}
 

@@ -20,7 +20,7 @@ internal object GateOracle {
     /** Match a unit immediately following the exact value. Search adapters can
      * preserve Markdown-escaped minus and closing HTML sup tags. Recognize
      * that one dimensional form, not arbitrary markup or powers. */
-    private val lightUnit=Regex("""(?iu)^\s*(?:\*\*)?\s*(?:m\s*/\s*s|m\s+s\s*(?:\^?\s*[-−]\s*1|⁻¹|<sup>\s*\\?[-−]\s*1\s*<\\?/sup>|<sup>\s*\\?[-−]\s*<\\?/sup>\s*<sup>\s*1\s*<\\?/sup>)|met(?:er|re)s? per second|метр\w* в секунду)(?![\p{L}\p{N}^/⁻⁺−-])(?!(?:\s*|\s*\*\*\s*)(?:\^|<sup>|[⁻⁺²³¹⁰⁴⁵⁶⁷⁸⁹]|/|squared\b|cubed\b))""")
+    private val lightUnit=Regex("""(?iu)^\s*(?:\*\*)?\s*(?:(?:\((?:exact|exactly|точно|точное значение)\)|standard uncertainty\s*[:=]?\s*\(exact\)|expressed in|(?:si\s+)?units?\s*[:=]?|единиц[аы] измерения\s*[:=]?)\s+){0,2}(?:м\s*/\s*с|m\s*/\s*s|m\s+s\s*(?:\^?\s*[-−]\s*1|⁻¹|<sup>\s*\\?[-−]\s*1\s*<\\?/sup>|<sup>\s*\\?[-−]\s*<\\?/sup>\s*<sup>\s*1\s*<\\?/sup>)|met(?:er|re)s? per second|метр\w* в секунду)(?![\p{L}\p{N}^/⁻⁺−-])(?!(?:\s*|\s*\*\*\s*)(?:\^|<sup>|[⁻⁺²³¹⁰⁴⁵⁶⁷⁸⁹]|/|squared\b|cubed\b))""")
     private val velocity = Regex("""(?<![\p{L}\p{N}.,+−\p{Pd}＋])299[\s,\u00A0\u202F]*792[\s,\u00A0\u202F]*458(?![\p{N}.,+−\p{Pd}＋])""")
     /** No substring of a decimal, signed number or larger grouped integer.
      * Permit Markdown emphasis around a value but not a sign outside it. */
@@ -151,6 +151,13 @@ internal object GateOracle {
         check(!search("T01","1969-07-20",answer.copy(boundWebEvidence=false),listOf(real)).pass)
         val nist=WebSource("Speed of light", "https://physics.nist.gov/cuu/Constants/", "Speed of light in vacuum 299 792 458 m/s")
         check(fact("T02",nist)&&!fact("T02",nist.copy(url="https://nist.gov.example.org/")))
+        for(unit in listOf("(exact) m s⁻¹","Standard uncertainty (exact) Unit m s^-1","expressed in meters per second","(точно) м/с")){
+            check(fact("T02",nist.copy(snippet="299 792 458 $unit")))
+        }
+        for(value in listOf("299792459","-299792458","299792458 km/s or 1","299792458 (exact) 42","299792458.1")){
+            check(!fact("T02",nist.copy(snippet="$value (exact) m/s")))
+        }
+        check(!fact("T02",nist.copy(snippet="299792458 (exact) m/s²")))
         // A factual record beyond the 600-char stored preview may pass only
         // if actually received and sent under the exact selected citation.
         val requested=nist.copy(snippet="Navigation only. No value.")

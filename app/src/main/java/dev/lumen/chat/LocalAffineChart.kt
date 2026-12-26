@@ -20,10 +20,11 @@ internal object LocalAffineChart {
         Regex("""^(?:plot|draw|build|show|create)[ \t]+(?:an?[ \t]+|the[ \t]+)?interactive[ \t]+(?:line[ \t]+)?(?:graph|chart)[ \t]+(?:of[ \t]+)?$EQUATION[ \t]+(?:with[ \t]+)?x[ \t]+from[ \t]+($INTEGER)[ \t]+to[ \t]+($INTEGER)[.!]?$""",RegexOption.IGNORE_CASE)
     }
 
-    internal data class Intent(val slope:BigDecimal,val intercept:BigDecimal,val first:Int,val last:Int,val en:Boolean) {
+    internal data class Intent(val slope:BigDecimal,val intercept:BigDecimal,val first:Int,val last:Int,val en:Boolean,val svg:String?=null) {
         private fun BigDecimal.literal()=if(signum()==0)"0" else stripTrailingZeros().toPlainString()
 
         fun answer():String {
+            if(svg!=null)return "График построен на устройстве.\n\n```lumen-widget\n$svg\n```"
             val m=when {
                 slope.compareTo(BigDecimal.ONE)==0->""
                 slope.compareTo(BigDecimal.ONE.negate())==0->"-"
@@ -50,6 +51,9 @@ internal object LocalAffineChart {
 
     private fun number(raw:String)=raw.filterNot{it==' '||it=='\t'}.replace('−','-').replace(',','.')
     fun parse(text:String):Intent? {
+        if(text.contains("точ",true)&&text.contains("график",true)){
+            StaticAffinePlot.parse(text)?.let{return it}
+        }
         if(text.length !in 24..MAX_INPUT)return null
         // Cheap probes keep both optional regexes lazy for nonvisual turns.
         val en=!text.contains("график",true)
