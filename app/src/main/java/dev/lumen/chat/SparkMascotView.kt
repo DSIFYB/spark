@@ -276,7 +276,9 @@ internal class MascotReactionGate {
  * data. react(MESSAGE_ACCEPTED,jobId) is reserved for a durably committed user turn.
  * Reactions are short local visuals; they never replace actual preparation/work state.
  */
-internal class SparkMascotView(context:Context):View(context) {
+internal class SparkMascotView(context:Context,
+    variant:SparkMascotVariant=SparkMascotPreferences.current(context),
+    fullBody:Boolean=false):View(context) {
     enum class State { IDLE, PREPARING, WORKING, READY, COMPLETED, ERROR }
     enum class UserAction { INPUT_FOCUS, COMPOSING_STARTED, MESSAGE_ACCEPTED }
 
@@ -290,6 +292,16 @@ internal class SparkMascotView(context:Context):View(context) {
         if(id==0)null else runCatching{context.getDrawable(id)?.mutate()}.getOrNull()
     }
     private val mascot:Drawable? get()=if(darkMode)nightMascot?:dayMascot else dayMascot
+    private class AlternateRender(val bitmap:android.graphics.Bitmap,fullBody:Boolean){
+        val source=SparkAlternateMascotLayout.source(fullBody)
+        val rect=Rect(source.left,source.top,source.right,source.bottom)
+        val destination=RectF()
+        val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    }
+    private val alternate=if(variant==SparkMascotVariant.ANIME_C)
+        SparkAlternateMascotArtwork.load(context)?.let{AlternateRender(it,fullBody)} else null
+    val isAlternateArtwork:Boolean get()=alternate!=null
+    private val hasArtwork:Boolean get()=isAlternateArtwork||mascot!=null
     // These are exactly the two holes in spark_mascot.xml (viewport 108 x 108).
     // Only the eyelid overlay uses these paths; the silhouette is still the VectorDrawable.
     private val leftEye=Path().apply{
@@ -453,8 +465,11 @@ internal class SparkMascotView(context:Context):View(context) {
         reconcileAnimation();invalidate()
     }
 
-    private fun motionBounds():MascotMotion.MotionBounds=MascotMotion.bounds(
-        (width-paddingLeft-paddingRight).toFloat(),(height-paddingTop-paddingBottom).toFloat(),density,playfulTouchEnabled)
+    private fun motionBounds():MascotMotion.MotionBounds{
+        val w=(width-paddingLeft-paddingRight).toFloat();val h=(height-paddingTop-paddingBottom).toFloat()
+        return if(isAlternateArtwork)SparkAlternateMascotLayout.bounds(w,h,density)
+            else MascotMotion.bounds(w,h,density,playfulTouchEnabled)
+    }
 
     private fun releasePointer(){
         val hadPointer=touchPointerId!=-1
@@ -575,7 +590,7 @@ internal class SparkMascotView(context:Context):View(context) {
     private fun visibleNow():Boolean=attached&&aggregatedVisible&&windowVisibility==VISIBLE&&isShown&&
         width>0&&height>0&&getLocalVisibleRect(visibleRect)&&!visibleRect.isEmpty
     private fun idleSizeAllowed():Boolean=min(width-paddingLeft-paddingRight,height-paddingTop-paddingBottom)>=40f*density
-    private fun shouldAnimate():Boolean=mascot!=null&&
+    private fun shouldAnimate():Boolean=hasArtwork&&
         MascotMotion.eligible(attached,visibleNow(),reducedMotion,ValueAnimator.areAnimatorsEnabled())
 
     private fun watchViewport(){
@@ -615,7 +630,7 @@ internal class SparkMascotView(context:Context):View(context) {
     }
 
     private fun reconcileAnimation(entry:MascotMotion.Clip?=null){
-        val watch=mascot!=null&&attached&&aggregatedVisible&&windowVisibility==VISIBLE&&!reducedMotion&&
+        val watch=hasArtwork&&attached&&aggregatedVisible&&windowVisibility==VISIBLE&&!reducedMotion&&
             ValueAnimator.areAnimatorsEnabled()&&(MascotMotion.active(state)||idleSizeAllowed())
         if(watch)watchViewport()else unwatchViewport()
         // Scrolling can clip a View without changing its aggregated visibility.
@@ -728,8 +743,34 @@ internal class SparkMascotView(context:Context):View(context) {
         canvas.drawPath(eye,eyeInk);canvas.restoreToCount(saved)
     }
 
+    /** Reuse the same clip, visibility, motion and pointer lifecycle as Classic.
+     * Only the alternate raster's drawing differs: rigid translation, uniform
+     * scale and slight rotation, preserving the approved artwork's anatomy. */
+    private fun drawAlternate(canvas:Canvas,art:AlternateRender){
+        val w=(width-paddingLeft-paddingRight).toFloat();val h=(height-paddingTop-paddingBottom).toFloat()
+        if(w<=0f||h<=0f)return
+        val stillIcon=reducedMotion||!ValueAnimator.areAnimatorsEnabled()||
+            (!MascotMotion.active(state)&&!idleSizeAllowed()&&!playfulTouchEnabled&&animator==null)
+        val bounds=motionBounds()
+        val frame=SparkAlternateMascotLayout.fit(art.source,w,h,bounds,stillIcon)
+        if(frame.width<=0f||frame.height<=0f)return
+        val touchVisual=touching()
+        val pose=if(touchVisual)MascotMotion.dragPose(touchOffset)
+            else if(animator!=null)MascotMotion.pose(clip,phase,cycle) else MascotMotion.STILL
+        val t=SparkAlternateMascotLayout.transform(pose,touchOffset.takeIf{touchVisual},density,bounds,stillIcon)
+        val cx=paddingLeft+w*.5f;val cy=paddingTop+h*.5f
+        art.destination.set(cx-frame.width*.5f,cy-frame.height*.5f,cx+frame.width*.5f,cy+frame.height*.5f)
+        val saved=canvas.save()
+        canvas.translate(t.shift,-t.lift)
+        canvas.scale(t.scale,t.scale,cx,cy)
+        canvas.rotate(t.tilt,cx,cy)
+        canvas.drawBitmap(art.bitmap,art.rect,art.destination,art.paint)
+        canvas.restoreToCount(saved)
+    }
+
     override fun onDraw(canvas:Canvas){
         super.onDraw(canvas)
+        alternate?.let{drawAlternate(canvas,it);return}
         val image=mascot?:return
         val availableW=(width-paddingLeft-paddingRight).toFloat()
         val availableH=(height-paddingTop-paddingBottom).toFloat()

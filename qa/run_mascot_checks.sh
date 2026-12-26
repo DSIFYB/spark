@@ -7,7 +7,7 @@ C="$TC/compiler"; AJ="$TC/sdk/android-35/android.jar"; OUT=qa/.tmp/mascot
 mkdir -p "$OUT"
 java -cp "$C/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
     -no-stdlib -no-reflect -jvm-target 11 -classpath "$C/stdlib.jar:$AJ" \
-    qa/jvm/MascotMotionChecks.kt app/src/main/java/dev/lumen/chat/SparkMascotView.kt -d "$OUT/checks.jar"
+    qa/jvm/MascotMotionChecks.kt app/src/main/java/dev/lumen/chat/{SparkMascotView,SparkMascotAppearance}.kt -d "$OUT/checks.jar"
 java -cp "$OUT/checks.jar:$C/stdlib.jar:$AJ" dev.lumen.chat.MascotMotionChecksKt
 python3 - <<'PY'
 import pathlib, hashlib, xml.etree.ElementTree as ET
@@ -56,7 +56,7 @@ assert main.count("setPlayfulTouchEnabled(true)")==3
 assert "bar.addView(mascot,lp(dp(48),dp(48)))" in main
 assert "agentMascot(agentOperationalState()).apply{setPlayfulTouchEnabled(true)}" in main
 assert "identity.addView(mascot,lp(dp(48),dp(48)))" in main
-assert "agentMascot(SparkMascotView.State.IDLE).apply{setPlayfulTouchEnabled(true)}" in main
+assert "agentMascot(SparkMascotView.State.IDLE,fullBody=true).apply{setPlayfulTouchEnabled(true)}" in main
 assert "setPlayfulTouchEnabled" not in pathlib.Path("app/src/main/java/dev/lumen/chat/SparkCompactNavigation.kt").read_text()
 print("PASS Agent header/hero only: local drag enabled, 48dp header, nav/profile remain decorative")
 print("PASS matching rounded B silhouette and unchanged eye cutouts, matching day/night/icon assets, whole-body transform, one cancellable idle callback, offscreen/detach stop, no announcement loop")

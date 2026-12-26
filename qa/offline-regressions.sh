@@ -23,4 +23,5 @@ done
 python3 qa/provider_switch_source_checks.py || failed=1
 python3 qa/image_viewer361_source_checks.py || failed=1
 python3 qa/gesture_navigation_source_checks.py || failed=1
+bash qa/run_mascot_alt_checks.sh "$APP" || failed=1
 exit "$failed"

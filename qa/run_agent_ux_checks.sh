@@ -7,7 +7,7 @@ S=../app/src/main/java/dev/lumen/chat
 JSON="${LUMEN_ORG_JSON_JAR:-$TC/api-test-json.jar}"
 OUT=.tmp/agent-ux
 mkdir -p "$OUT"
-java -Xmx1g -cp "$TC/compiler/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 11 -cp "$JSON:$TC/sdk/android-35/android.jar:$TC/compiler/stdlib.jar" -d "$OUT/checks.jar" "$S"/{AgentWeather,AgentWeatherActivity,AgentWeatherJobService,WeatherIntent,WeatherCityRanking,WeatherChatTool,AgentRoute,RouteActivity,RouteIntent,RouteChatTool,RouteChatCardView,Api,Reasoning,Data,SparkMascotView,ApiWireJson,NativeToolContract,ConfirmedFileCommit,ChatStatePolicy,ApiCall,ApiDeadline,ApiDiagnostics,PartialGenerationJournal}.kt jvm/{WeatherIntentChecks,RouteIntentChecks,AgentUxChecks,MascotMotionChecks}.kt
+java -Xmx1g -cp "$TC/compiler/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 11 -cp "$JSON:$TC/sdk/android-35/android.jar:$TC/compiler/stdlib.jar" -d "$OUT/checks.jar" "$S"/{AgentWeather,AgentWeatherActivity,AgentWeatherJobService,WeatherIntent,WeatherCityRanking,WeatherChatTool,AgentRoute,RouteActivity,RouteIntent,RouteChatTool,RouteChatCardView,Api,Reasoning,Data,SparkMascotView,SparkMascotAppearance,ApiWireJson,NativeToolContract,ConfirmedFileCommit,ChatStatePolicy,ApiCall,ApiDeadline,ApiDiagnostics,PartialGenerationJournal}.kt jvm/{WeatherIntentChecks,RouteIntentChecks,AgentUxChecks,MascotMotionChecks}.kt
 for cls in WeatherIntentChecks RouteIntentChecks AgentUxChecks MascotMotionChecks; do java -cp "$OUT/checks.jar:$JSON:$TC/sdk/android-35/android.jar:$TC/compiler/stdlib.jar" dev.lumen.chat.${cls}Kt; done
 # Source gate: explicit manual settings actions compare exact current schedule. No double dialog or stale result.
 python3 - <<'PY'

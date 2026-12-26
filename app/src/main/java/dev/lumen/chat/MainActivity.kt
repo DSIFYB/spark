@@ -1484,7 +1484,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun agentMascot(state:SparkMascotView.State)=SparkMascotView(this).apply{
+    private fun agentMascot(state:SparkMascotView.State,fullBody:Boolean=false)=SparkMascotView(this,fullBody=fullBody).apply{
         setDarkMode(darkMode);setDecorative(true);setReducedMotion(!motionOn()||!resumed);setState(state)
     }
     private fun agentOperationalState(snapshot:GenerationSnapshot?=run ?:active?.id?.let(GenerationCoordinator::snapshot)):SparkMascotView.State{
@@ -1743,10 +1743,15 @@ class MainActivity : Activity() {
         if(chat.messages.isEmpty()&&workTurns.isEmpty()&&run?.chatId!=chat.id) {
             val empty=vbox().apply { gravity=Gravity.CENTER; setPadding(dp(12),dp(14),dp(12),dp(14)) }
             if(isAgentChat(chat.id)){
-                val hero=agentMascot(SparkMascotView.State.IDLE).apply{setPlayfulTouchEnabled(true)}
+                val hero=agentMascot(SparkMascotView.State.IDLE,fullBody=true).apply{setPlayfulTouchEnabled(true)}
                 homeAgentMascot=hero
-                val heroSize=if(resources.configuration.screenWidthDp<320)92 else 112
-                empty.addView(hero,lp(dp(heroSize),dp(heroSize)))
+                if(hero.isAlternateArtwork){
+                    val size=SparkAlternateMascotLayout.heroSize(resources.configuration.screenWidthDp,resources.configuration.fontScale)
+                    empty.addView(hero,lp(dp(size.widthDp),dp(size.heightDp)))
+                }else{
+                    val heroSize=if(resources.configuration.screenWidthDp<320)92 else 112
+                    empty.addView(hero,lp(dp(heroSize),dp(heroSize)))
+                }
                 space(empty,12)
                 empty.addView(label(tr("Твой Агент","Your Agent"),30f,face=headingFace()).apply{
                     gravity=Gravity.CENTER;accessibilityHeadingCompat()
@@ -4506,6 +4511,54 @@ class MainActivity : Activity() {
         scroll.addView(form,ViewGroup.LayoutParams(-1,-2));root.addView(scroll,lp(-1,0,1f))
         return Pair(scroll,form)
     }
+    private fun mascotVariantTitle(value:SparkMascotVariant)=when(value){
+        SparkMascotVariant.CLASSIC->tr("Классический Spark","Classic Spark")
+        SparkMascotVariant.ANIME_C->tr("Аниме · C","Anime · C")
+    }
+    private fun mascotSettingDetail():String{
+        val selected=SparkMascotPreferences.current(this)
+        return if(selected==SparkMascotVariant.ANIME_C&&SparkAlternateMascotArtwork.load(this)==null)
+            tr("Классический · изображение недоступно","Classic · artwork unavailable")
+        else mascotVariantTitle(selected)
+    }
+    private fun chooseMascot(){
+        val owner=settingsScroll
+        val current=SparkMascotPreferences.current(this)
+        val body=vbox()
+        val previews=SparkMascotVariant.entries.associateWith{variant->
+            SparkMascotView(this,variant=variant,fullBody=true).apply{
+                setDarkMode(darkMode);setReducedMotion(true);setDecorative(true)
+            }
+        }
+        val alternateAvailable=previews.getValue(SparkMascotVariant.ANIME_C).isAlternateArtwork
+        val effective=if(alternateAvailable)current else SparkMascotVariant.CLASSIC
+        var chooser:Dialog?=null
+        for(variant in SparkMascotVariant.entries){
+            val alternate=variant==SparkMascotVariant.ANIME_C
+            val available=!alternate||alternateAvailable
+            val detail=when{
+                !available->tr("Изображение недоступно","Artwork unavailable")
+                alternate->tr("В профиле — в полный рост, в панели — портрет","Full figure on Agent home, portrait in the bar")
+                else->tr("Прежний маскот","Original mascot")
+            }
+            val row=panelChoice(mascotVariantTitle(variant),detail,selected=variant==effective){
+                if(available&&page=="settings"&&settingsScroll===owner&&!destroyed&&!isFinishing){
+                    if(SparkMascotPreferences.save(this,variant)){
+                        chooser?.dismiss();openSettings()
+                    }else toast(tr("Не удалось сохранить маскот","Could not save mascot"))
+                }
+            }
+            row.isEnabled=available;row.isClickable=available;row.isFocusable=true
+            if(available){
+                val preview=previews.getValue(variant)
+                row.addView(preview,0,lp(dp(76),dp(if(alternate)174 else 76)).apply{marginEnd=dp(10)})
+            }
+            body.addView(row,ww())
+        }
+        chooser=dialog().setTitle(tr("Маскот агента","Agent mascot"))
+            .setMessage(tr("Только внешний вид. Выбор сохраняется на устройстве.","Appearance only. Your choice is saved on this device."))
+            .setView(body).show()
+    }
     private fun openSettings(){
         if(localBusy())return
         if(!settingsTabsLoaded){settingsTabIndex=getPreferences(MODE_PRIVATE).getInt("spark_settings_tab",0).coerceIn(0,2);settingsTabsLoaded=true}
@@ -4631,6 +4684,7 @@ class MainActivity : Activity() {
                     }else toast(tr("Не удалось сохранить стиль","Could not save interface style"))
                 }.show()
         }
+        setting(aesthetics,"spark",tr("Маскот агента","Agent mascot"),mascotSettingDetail()){chooseMascot()}
         settingSwitch(aesthetics,"history",tr("Навигация без кнопок","Gesture navigation"),
             tr("Чат и Агент: свайп по верхней или нижней полосе. Вниз сверху — история, вверх снизу — файлы. Касание открывает меню. Временный чат сохраняет обычные кнопки.",
                 "Chat and Agent: swipe on the top or bottom lane. Down from the top opens history; up from the bottom opens files. Tap for the menu. Temporary chats keep ordinary buttons."),
