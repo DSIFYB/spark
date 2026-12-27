@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Monolith 6.0.2 · Макет интерфейса</title>
+<title>Monolith 6.0.3 · Макет интерфейса</title>
 <style>
 @font-face{font-family:Golos;src:url(../../app/src/main/assets/fonts/golos.ttf);font-weight:400 900}
 *{box-sizing:border-box}
@@ -57,15 +57,23 @@ article{background:none;border:none;padding:0}
 nav{background:linear-gradient(135deg,#f6f7fa,#e6e9f2);border:1px solid var(--rim)}
 .dark nav{background:linear-gradient(135deg,#363943,#21252f)}
 aside{border-color:var(--line);border-radius:26px}
+header b{font-size:19px;font-weight:750;letter-spacing:-.03em}
+#model,#effort{background:transparent;color:var(--muted)}
+#model:hover,#effort:hover{background:var(--soft)}
+@media(max-width:359px){footer{gap:4px}#effort{padding:0 6px;font-size:13px}}
+#web,#photo{background:transparent;color:var(--muted)}
+#effort{padding:0 6px;min-height:32px;font-size:13px}
+footer{justify-content:space-between}
+#send{margin-left:0}
 </style>
 <main>
-<header><button id="menu" aria-label="Студия"></button>DeepSeek<button id="theme" aria-label="Сменить тему"></button></header>
-<section><div><svg viewBox="0 0 52 52"><path fill="currentColor" d="M4 49V14L16 8V43Z"/><path fill="var(--accent)" d="M20 49V8L32 2V43Z"/><path fill="color-mix(in srgb,var(--accent) 45%,currentColor)" d="M36 49V18L48 12V43Z"/></svg>Monolith</div><button id="studio">Студия</button></section>
+<header><button id="menu" aria-label="Студия"></button><b>Monolith</b><button id="theme" aria-label="Сменить тему"></button></header>
+<section><div><svg viewBox="0 0 52 52"><path fill="currentColor" d="M4 49V14L16 8V43Z"/><path fill="var(--accent)" d="M20 49V8L32 2V43Z"/><path fill="color-mix(in srgb,var(--accent) 45%,currentColor)" d="M36 49V18L48 12V43Z"/></svg></div><button id="studio">Студия</button></section>
 <h1>Что создадим?</h1>
 <nav><button>Текст</button><button>Код</button><button>Поиск</button></nav>
 <article></article>
 <div style="flex:1;min-height:4px"></div>
-<aside><input aria-label="Запрос" placeholder="Спросите Monolith"><footer><button id="plus" aria-label="Инструменты"></button><button id="effort"></button><button id="send" aria-label="Об отправке"></button></footer></aside>
+<aside><button id="effort"></button><input aria-label="Запрос" placeholder="Напишите сообщение"><footer><button id="plus" aria-label="Инструменты"></button><button id="model" aria-label="Выбрать модель"></button><button id="web" aria-label="Веб-поиск"></button><button id="photo" aria-label="Изображения"></button><button id="send" aria-label="Об отправке"></button></footer></aside>
 <dialog><h2></h2><div></div><button onclick="this.parentNode.close()">Закрыть</button></dialog>
 </main>
 <script>
@@ -100,6 +108,25 @@ $('#studio').onclick=$('#plus').onclick=$('#menu').onclick=()=>{
  for(const t of ['Библиотека чата','Проекты','Редактор','Изображения','Память профиля','Навыки','Агент']){
  const b=document.createElement('button');b.textContent=t;b.onclick=()=>info(t);body.append(b)
  }}
+$('#web').innerHTML=svg(rows[2][0][0])
+$('#web').onclick=()=>info('Веб-поиск')
+$('#photo').innerHTML=svg('M3 4H21V20H3ZM3 17L9 11L14 16L17 13L21 17M16 8H17')
+$('#photo').onclick=()=>info('Изображения')
+const picker=$('#model')
+picker.innerHTML=svg('M5 5H19V19H5ZM9 9H15V15H9ZM9 2V5M15 2V5M9 19V22M15 19V22M2 9H5M2 15H5M19 9H22M19 15H22')
+let selected='DeepSeek'
+picker.onclick=()=>{
+ openPanel('Выбрать модель')
+ for(const name of ['DeepSeek','Kimi']){
+  const option=document.createElement('button')
+  option.textContent=name+(selected===name?'  ✓':'')
+  option.onclick=()=>{selected=name;picker.title='Выбрать модель · '+name;dialog.close()}
+  body.append(option)
+ }
+ const note=document.createElement('small')
+ note.textContent='Демонстрационный список. В приложении модели зависят от подключения.'
+ body.append(note)
+}
 const levels=['Низкий','Средний','Высокий','Максимум']
 let level=2
 function renderLevel(){$('#effort').innerHTML=svg('M3 16H7L11 6L15 18L18 10H21')+levels[level]}

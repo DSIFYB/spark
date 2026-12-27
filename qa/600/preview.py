@@ -29,6 +29,14 @@ with sync_playwright() as pw:
                 assert page.locator('.item').count()==3
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth && document.documentElement.scrollHeight<=innerHeight')
                 page.screenshot(path=out/f'{name}-{theme}-{width}.png')
+            assert page.inner_text('header').strip()=='Monolith'
+            page.fill('aside input','Мой черновик')
+            page.click('#model')
+            page.screenshot(path=out/f'model-{theme}-{width}.png')
+            page.get_by_text('Kimi',exact=True).click()
+            assert 'Kimi' in page.get_attribute('#model','title')
+            assert page.input_value('aside input')=='Мой черновик'
+            assert page.inner_text('header').strip()=='Monolith'
             page.click('#studio')
             assert page.locator('dialog div button').count()==7
             page.keyboard.press('Escape')

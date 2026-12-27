@@ -300,6 +300,7 @@ class MainActivity : Activity() {
     private var researchModeNext=ResearchMode.OFF
     // Explicit, reversible, process-local composer choice. Never inherited by another chat.
     private val imageComposerMode=ImageComposerMode()
+    private var modelControl:Glyph?=null
     private var imageModeControl:Glyph?=null
     private var imageRouteChip:TextView?=null
     private val researchJobs=HashMap<String,Long>()
@@ -1189,7 +1190,9 @@ class MainActivity : Activity() {
     }
 
     private fun isAgentChat(id:String?=active?.id):Boolean=agentProfile?.chatId?.let{it==id}==true
-    private fun chatChromeTitle(chat:ChatThread)=if(chat.temporary)tr("Временный чат","Temporary chat")else listOfNotNull(
+    private fun chatChromeTitle(chat:ChatThread)=if(chat.temporary)tr("Временный чат","Temporary chat")
+        else if(chat.messages.isEmpty()&&chat.projectId==null&&(chat.title.isBlank()||chat.title=="Новый чат"||chat.title=="New chat"))"Monolith"
+        else listOfNotNull(
         chat.title.takeUnless{chat.messages.isEmpty()&&it=="Новый чат"}.orEmpty().ifBlank{tr("Новый чат","New chat")},projects.firstOrNull{it.id==chat.projectId}?.name).joinToString(" · ")
     private fun currentProject():ChatProject?=if(isAgentChat())agentProject else projects.firstOrNull{it.id==active?.projectId}
     private fun projectLabel(id:String?):String=
@@ -1761,9 +1764,7 @@ class MainActivity : Activity() {
         val welcome=vbox()
         val brand=row()
         brand.addView(MonolithMark(this,p.ink,accent),lp(dp(33),dp(33)))
-        brand.addView(label("Monolith",19f,p.ink,headingFace()).apply{
-            letterSpacing=-.035f;setPaddingRelative(dp(7),0,0,0)
-        },lp(0,-2,1f))
+        brand.addView(View(this),lp(0,1,1f))
         brand.addView(label(tr("Студия","Studio"),14f,accent,medium()).apply{
             gravity=Gravity.CENTER;minimumHeight=dp(48);isFocusable=true
             setPadding(dp(9),0,dp(9),0);background=tap(Color.TRANSPARENT,16)
@@ -3283,7 +3284,14 @@ class MainActivity : Activity() {
         researchControl=if(chat.temporary)null else icon("globe",tr("Поиск в интернете","Web search"),tint=colors.muted){toggleResearchMode(ResearchMode.WEB)}
         researchControl?.layoutParams=lp(dp(48),dp(48))
         imageModeControl=if(chat.temporary)null else icon("image",tr("Image: выключено","Image: off"),tint=colors.muted){toggleImageMode()}
-        val toolRow=if(chat.temporary)null else row().apply{
+        val picker=icon("model",tr("Выбрать модель","Select model"),tint=colors.muted){
+            if(page=="chat"&&active?.id==chat.id&&!inFlight(chat.id)&&!connectionBusy){
+                if(key.isBlank())openSettings() else chooseModel()
+            }
+        }
+        modelControl=picker
+        val toolRow=row().apply{
+            addView(picker,lp(dp(48),dp(48)))
             researchControl?.let{addView(it,lp(dp(48),dp(48)))}
             imageModeControl?.let{addView(it,lp(dp(48),dp(48)))}
         }
@@ -3297,6 +3305,7 @@ class MainActivity : Activity() {
             else if(!inFlight())sendDraft()
         }
         send=sendControl
+        refreshModelControl()
         panel.addView(SparkComposerDock(this,field,attach,toolRow,sendControl),ww())
         footer.addView(panel,ww())
         root.addView(footer,ww())
@@ -3310,7 +3319,14 @@ class MainActivity : Activity() {
         }
         updateSend();showContext()
     }
+    private fun refreshModelControl(){
+        modelControl?.apply{
+            contentDescription=tr("Выбрать модель","Select model")+settings.model.takeIf{it.isNotBlank()}?.let{" · $it"}.orEmpty()
+            tooltipText=contentDescription
+        }
+    }
     private fun refreshEffortChip(){
+        refreshModelControl()
         effortChip?.let{
             val automatic=settings.reasoning.isBlank()||settings.reasoning=="default"
             val value=if(automatic)tr("Авто","Auto")else effortLabel(settings.reasoning)
@@ -3381,6 +3397,11 @@ class MainActivity : Activity() {
         input?.isEnabled=!own&&!projectBusy&&chat!=null&&chat.id !in invalidating&&chat.pendingWorkSubmission==null
         modeBadge?.apply{isEnabled=!own&&!blocked;alpha=if(isEnabled)1f else .45f}
         refreshImageMode()
+        modelControl?.apply{
+            visibility=if(imageComposerMode.current(chat)==null)View.VISIBLE else View.GONE
+            isEnabled=!own&&!blocked&&!ownedWork
+            alpha=if(isEnabled)1f else .45f
+        }
         imageModeControl?.apply{isEnabled=!own&&!blocked&&!ownedWork;alpha=if(isEnabled)1f else .45f}
         imageRouteChip?.apply{isEnabled=isEnabled&&!own&&!blocked&&!ownedWork;alpha=if(isEnabled)1f else .65f}
         send?.apply {
@@ -5452,7 +5473,7 @@ class MainActivity : Activity() {
         }
         paintSystem()
         if(rerender && page=="settings")openSettings()
-        else refreshEffortChip()
+        else {refreshEffortChip();if(page=="chat")showContext()}
     }
     private fun refreshModels(report:((String)->Unit)?) {
         if(key.isBlank()) { report?.invoke(tr("Сначала подключи ключ.","Connect your API key first."));return }
@@ -5474,6 +5495,8 @@ class MainActivity : Activity() {
         }
     }
     private fun chooseModel() {
+        val origin=page
+        val owner=active?.id
         val scope=settings.baseUrl
         val body=vbox().apply { setPadding(0,dp(3),0,0) }
         val search=edit("",tr("Поиск по названию или ID","Search by name or ID"))
@@ -5493,7 +5516,8 @@ class MainActivity : Activity() {
         val sc=ScrollView(this)
         val list=vbox();sc.addView(list,ViewGroup.LayoutParams(-1,-2))
         body.addView(sc,lp(-1,dp(52)))
-        fun validScope()=page=="settings"&&settings.baseUrl==scope&&!connectionBusy
+        fun validScope()=page==origin&&settings.baseUrl==scope&&!connectionBusy&&
+            (origin=="settings"||(origin=="chat"&&owner!=null&&active?.id==owner&&!inFlight(owner)))
         fun select(id:String){
             displayedDialog?.dismiss()
             if(!validScope()){toast(tr("Подключение изменилось. Открой список моделей заново.","Connection changed. Reopen the model list."));return}
