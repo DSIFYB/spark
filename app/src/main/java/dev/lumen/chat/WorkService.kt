@@ -421,7 +421,7 @@ class WorkService:Service(){
 
     private fun notification(run:WorkCoordinator.Run):Notification{
         val manager=getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL_ID,"Работа Spark",NotificationManager.IMPORTANCE_LOW).apply{
+        manager.createNotificationChannel(NotificationChannel(CHANNEL_ID,"Работа Monolith",NotificationManager.IMPORTANCE_LOW).apply{
             description="Показывает выполнение выбранного задания Work."
             lockscreenVisibility=Notification.VISIBILITY_SECRET;setShowBadge(false)
         })
@@ -434,7 +434,7 @@ class WorkService:Service(){
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this,CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("Spark Work").setContentText("Выполняется задание")
+            .setContentTitle("Monolith Work").setContentText("Выполняется задание")
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
             .setVisibility(Notification.VISIBILITY_SECRET).setCategory(Notification.CATEGORY_SERVICE)
             .addAction(Notification.Action.Builder(android.R.drawable.ic_media_pause,"Остановить",stop).build())

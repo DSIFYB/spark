@@ -433,7 +433,7 @@ private object StructuredPdf {
         private var number=0
         private var y=MARGIN
         private val footer=Paint(Paint.ANTI_ALIAS_FLAG).apply{
-            color=Color.rgb(95,95,95);textSize=9f;textAlign=Paint.Align.RIGHT
+            color=Color.rgb(95,95,95);textSize=9f;textAlign=when(pageStyle?.footer){"left"->Paint.Align.LEFT;"center"->Paint.Align.CENTER;else->Paint.Align.RIGHT}
         }
         private val border=Paint(Paint.ANTI_ALIAS_FLAG).apply{
             color=Color.rgb(194,199,203);style=Paint.Style.STROKE;strokeWidth=0.45f
@@ -445,7 +445,10 @@ private object StructuredPdf {
 
         fun finishPage(){
             val p=page?:return
-            if(pageStyle?.numbered!=false)p.canvas.drawText(number.toString(),(WIDTH-MARGIN).toFloat(),(HEIGHT-MARGIN/2).toFloat(),footer)
+            if(pageStyle?.numbered!=false && (number!=1||pageStyle?.hideFirst!=true)){
+                val x=when(footer.textAlign){Paint.Align.LEFT->MARGIN.toFloat();Paint.Align.CENTER->WIDTH/2f;else->(WIDTH-MARGIN).toFloat()}
+                p.canvas.drawText(number.toString(),x,(HEIGHT-MARGIN/2).toFloat(),footer)
+            }
             document.finishPage(p);page=null;y=MARGIN
         }
         private fun canvas():Canvas{

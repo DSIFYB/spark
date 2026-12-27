@@ -391,7 +391,7 @@ class GenerationService : Service() {
         },PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this,CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("Spark")
+            .setContentTitle("Monolith")
             .setContentText(SparkLocale.t(this,"Генерация ответа продолжается","Generating response"))
             .setContentIntent(open)
             .setVisibility(Notification.VISIBILITY_SECRET)

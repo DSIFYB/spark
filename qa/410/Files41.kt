@@ -7,6 +7,15 @@ fun main(args:Array<String>){
     val out=File(args[0])
     SmokeHost(quickJsWorker=File(args[1])).use{h->
         val style=PageStyle("serif",14,25,150,true)
+        check(style.header()=="[SPARK_PAGE serif 14 25 150 1]\n")
+        for(side in listOf("left","center","right"))for(cover in listOf(true,false)){
+            val opt=style.copy(footer=side,hideFirst=cover)
+            check(PageStyle.split(opt.header()+"Body")==Pair(opt,"Body"))
+        }
+        check(runCatching{PageStyle.split("[SPARK_PAGE serif 14 25 150 1 middle 1]\nBody")}.isFailure)
+        check(SourceChange.between("a\n😊b","a\n😃b")==SourceChange(2,"😊","😃"))
+        check(SourceChange.between("abba","aba")==SourceChange(1,"b",""))
+        println("PASS legacy PDF header, 6 footer options and Unicode edits")
         val course=File(out,"course.md").readText().replace("@PAGE@",WorkDocumentText.PAGE_BREAK)
             .replace("**T = 2π √(L/g)**","\\[T=2\\pi\\sqrt{\\frac{L}{g}}\\]")
         val wordHeader="[SPARK_DOCX_STYLE v=2 font=TNR pt=14 line=1.5 margins_mm=25,25,25,25]\n"
@@ -76,6 +85,7 @@ fun main(args:Array<String>){
         val fixture=File("qa/410/web")
         files.write("index.html",File(fixture,"index.html").readText())
         val command="check-web index.html"
+        check(CodingPreview.bundle(files,"index.html").problemLines==listOf(4,11))
         check(CodingTerminal.run(files,command).exitCode!=0)
         for(file in listOf("logic.js","game.js","game.css"))files.write(file,File(fixture,file).readText())
         val css=files.list().single{it.path=="game.css"}
@@ -94,6 +104,18 @@ fun main(args:Array<String>){
         File(out,"Game.html").writeText(html.html)
         File(out,"Frame.html").writeText(InlineWidgetMarkup.page(html.html,true,false))
         File(out,"Game.zip").writeBytes(ProjectArchive.create(open,ProjectArchive.revision(open.list())))
+        val revision=ProjectArchive.revision(open.list())
+        fun asset(path:String)=File("app/src/main/assets",path).readBytes()
+        File(out,"Game-unsigned.apk").writeBytes(OfflineApk.create(open,revision,::asset))
+        check(runCatching{OfflineApk.create(open,revision){byteArrayOf(1)}}.isFailure)
+        open.write("new.js","// later")
+        check(runCatching{OfflineApk.create(open,revision,::asset)}.isFailure)
+        val current=ProjectArchive.revision(open.list())
+        check(runCatching{OfflineApk.create(open,current){path->
+            if(path.endsWith("runtime.b64"))open.write("during.js","// concurrent")
+            asset(path)
+        }}.isFailure)
+        println("PASS unsigned offline package, stale and concurrent revisions and damaged template rejected")
         println("PASS stale and cancelled writes, reopen, QuickJS and local resource checks")
     }
 }

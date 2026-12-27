@@ -221,7 +221,7 @@ internal class WorkController(private val host:Activity,private val attachConten
     private var draftParentId:String?=null
     private var exportTask:String?=null
     private var exportArtifact:String?=null
-    private data class CodingFileTarget(val taskId:String,val workId:String,val path:String,val sha256:String,val archive:Boolean=false)
+    private data class CodingFileTarget(val taskId:String,val workId:String,val path:String,val sha256:String,val archive:Boolean=false,val offline:Boolean=false)
     private var codingExport:CodingFileTarget?=null
     private var pendingCodingExport:Pair<CodingFileTarget,Uri>?=null
     private data class CodingImportTarget(val taskId:String,val workId:String)
@@ -304,7 +304,7 @@ internal class WorkController(private val host:Activity,private val attachConten
             val work=state.getString("coding_export_work")?.takeIf(::validLocalId)
             val path=state.getString("coding_export_path")?.takeIf{it.isNotBlank()&&it.length<=256}
             val digest=state.getString("coding_export_digest")?.takeIf{it.matches(Regex("[a-f0-9]{64}"))}
-            if(task!=null&&work!=null&&path!=null&&digest!=null)codingExport=CodingFileTarget(task,work,path,digest,state.getBoolean("coding_export_archive"))
+            if(task!=null&&work!=null&&path!=null&&digest!=null)codingExport=CodingFileTarget(task,work,path,digest,state.getBoolean("coding_export_archive"),state.getBoolean("coding_export_offline"))
             val importTask=state.getString("coding_import_task")?.takeIf(::validLocalId)
             val importWork=state.getString("coding_import_work")?.takeIf(::validLocalId)
             if(importTask!=null&&importWork!=null)codingImport=CodingImportTarget(importTask,importWork)
@@ -366,7 +366,7 @@ internal class WorkController(private val host:Activity,private val attachConten
         out.putString("work_document_import_draft",documentImportDraft)
         codingExport?.let{
             out.putString("coding_export_task",it.taskId);out.putString("coding_export_work",it.workId)
-            out.putBoolean("coding_export_archive",it.archive);out.putString("coding_export_path",it.path);out.putString("coding_export_digest",it.sha256)
+            out.putBoolean("coding_export_offline",it.offline);out.putBoolean("coding_export_archive",it.archive);out.putString("coding_export_path",it.path);out.putString("coding_export_digest",it.sha256)
         }
         codingImport?.let{out.putString("coding_import_task",it.taskId);out.putString("coding_import_work",it.workId)}
         selected?.let { out.putString("work_addition_draft",additionDrafts[it]) }
@@ -2555,9 +2555,18 @@ internal class WorkController(private val host:Activity,private val attachConten
                         if(stored.isEmpty())listing.addView(label(tr("В этой папке пока нет файлов.","This workspace is empty."),13f,colors.muted),ww())
                         if(stored.isNotEmpty()){
                             val revision=ProjectArchive.revision(stored)
+                            listing.addView(label("Monolith Code · "+revision.take(10),12f,colors.muted),ww())
+                            if(stored.any{it.path=="index.html"}){
+                                listing.addView(codingAction(tr("Упаковать HTML в APK · эксперимент","Package HTML as APK · experimental"),
+                                    tr("Только локальные HTML, CSS и JS. Без подписи. Для установки нужна внешняя подпись. Один пакет для всех игр.",
+                                       "Local HTML, CSS and JS only. External signing required before installation. Shared package ID.")){
+                                    panel.sheet.dismiss()
+                                    exportCodingFile(CodingFileTarget(task.id,task.conversationId,"Monolith-offline-unsigned.apk",revision,offline=true))
+                                },ww())
+                            }
                             listing.addView(codingAction(tr("Сохранить исходники в ZIP","Export sources as ZIP"),
-                                tr("Все файлы этой папки (${stored.size}). Для APK нужна внешняя сборка с Android SDK.",
-                                   "All files in this workspace (${stored.size}). APK builds require an external Android SDK.")){
+                                tr("Все файлы этой папки (${stored.size}). Для Kotlin и Java нужен Android SDK.",
+                                   "All files in this workspace (${stored.size}). Kotlin and Java require an external Android SDK.")){
                                 panel.sheet.dismiss()
                                 exportCodingFile(CodingFileTarget(task.id,task.conversationId,"sources.zip",revision,true))
                             },ww())
@@ -2631,7 +2640,7 @@ internal class WorkController(private val host:Activity,private val attachConten
     private fun codingDigest(bytes:ByteArray):String =
         java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){((it.toInt()and 255)+256).toString(16).substring(1)}
 
-    private fun openCodingSource(task:WorkTask,path:String,expectedSha256:String?=null){
+    private fun openCodingSource(task:WorkTask,path:String,expectedSha256:String?=null,problemLine:Int?=null){
         disk.execute{
             val data=runCatching{checkedCodingWorkspace(task.id,task.conversationId).readBytes(path).also{bytes->
                 check(expectedSha256==null||codingDigest(bytes)==expectedSha256)
@@ -2642,6 +2651,10 @@ internal class WorkController(private val host:Activity,private val attachConten
                 data.onSuccess{bytes->
                     val source=bytes.toString(Charsets.UTF_8)
                     val target=CodingFileTarget(task.id,task.conversationId,path,codingDigest(bytes))
+                    if(problemLine!=null && !WorkCoordinator.isActive()){
+                        editCodingFile(task,target,source,problemLine)
+                        return@onSuccess
+                    }
                     val panel=codingDialog(path)
                     val cap=16_000
                     val clipped=source.take(cap).let{if(it.lastOrNull()?.isHighSurrogate()==true)it.dropLast(1) else it}
@@ -2706,10 +2719,16 @@ internal class WorkController(private val host:Activity,private val attachConten
                 data.onSuccess{prepared->
                     val panel=codingDialog(target.path.substringAfterLast('/'))
                     val viewer=InlineWidgets(this,sparkDefaults=false)
-                    val widgetKey="work-file:"+target.sha256
+                    val widgetKey="work-file:"+codingDigest(prepared.html.toByteArray())
                     val holder=FrameLayout(this)
                     panel.body.addView(label(if(prepared.warnings.isNotEmpty())tr("Предпросмотр ограничен: не все стили и скрипты подключены.","Preview limited: not all styles and scripts were loaded.")
                         else tr("Локальный предпросмотр · без сети","Local preview · offline"),12f,colors.muted),ww());gap(panel.body,5)
+                    if(!WorkCoordinator.isActive())for(n in prepared.problemLines){
+                        panel.body.addView(codingAction(tr("Проверить подключение · строка $n","Check resource · line $n")){
+                            panel.sheet.dismiss()
+                            openCodingSource(task,target.path,target.sha256,n)
+                        },ww())
+                    }
                     panel.body.addView(holder,lp(-1,dp(viewer.heightDp(widgetKey))))
                     panel.body.addView(codingAction(tr("Исходник","Source")){panel.sheet.dismiss();openCodingSource(task,target.path,target.sha256)},ww())
                     panel.body.addView(codingAction(tr("Сохранить копию","Save a copy")){panel.sheet.dismiss();exportCodingFile(target)},ww())
@@ -2729,7 +2748,7 @@ internal class WorkController(private val host:Activity,private val attachConten
         }
     }
 
-    private fun editCodingFile(task:WorkTask,target:CodingFileTarget,source:String){
+    private fun editCodingFile(task:WorkTask,target:CodingFileTarget,source:String,problemLine:Int?=null){
         val panel=codingDialog(tr("Редактировать файл","Edit file"))
         panel.body.addView(label(target.path,13f,colors.muted),ww());gap(panel.body,6)
         var value=source
@@ -2738,6 +2757,13 @@ internal class WorkController(private val host:Activity,private val attachConten
             typeface=SparkTypography.mono(this@WorkController);textSize=14f;minLines=4;maxLines=12
         }
         panel.body.addView(editor,ww());gap(panel.body,6)
+        if(problemLine!=null){
+            val offset=source.lineSequence().take(problemLine-1).sumOf{it.length+1}
+            editor.post{
+                editor.requestFocus()
+                editor.setSelection(offset.coerceIn(0,editor.length()))
+            }
+        }
         var saving=false
         var control:TextView?=null
         val save=button(tr("Сохранить","Save"),true){
@@ -2770,6 +2796,14 @@ internal class WorkController(private val host:Activity,private val attachConten
             }
         }.apply{textSize=14f}
         control=save
+        panel.body.addView(codingAction(tr("Сравнить с оригиналом","Compare with original")){
+            if(value==source)toast(tr("Нет изменений","No changes"))
+            else{
+                val change=SourceChange.between(source,value)
+                val title=tr("Строка ","Line ")+change.line+" · −"+change.removed.length+" / +"+change.added.length
+                sheet(title,target.path,listOf(tr("Вернуться","Back") to {}),change.preview())
+            }
+        },ww())
         panel.body.addView(save,ww())
         showCodingPanel(panel)
     }
@@ -2778,7 +2812,7 @@ internal class WorkController(private val host:Activity,private val attachConten
         codingExport=target
         try{
             startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{
-                addCategory(Intent.CATEGORY_OPENABLE);type=if(target.archive)"application/zip" else "application/octet-stream"
+                addCategory(Intent.CATEGORY_OPENABLE);type=if(target.offline)"application/vnd.android.package-archive" else if(target.archive)"application/zip" else "application/octet-stream"
                 putExtra(Intent.EXTRA_TITLE,target.path.substringAfterLast('/'))
             },CODING_EXPORT)
         }catch(_:Exception){codingExport=null;toast(tr("Не удалось выбрать место сохранения","Could not choose a save location"))}
@@ -2788,13 +2822,17 @@ internal class WorkController(private val host:Activity,private val attachConten
         disk.execute{
             val saved=runCatching{
                 val workspace=checkedCodingWorkspace(target.taskId,target.workId)
-                val bytes=if(target.archive)ProjectArchive.create(workspace,target.sha256)
+                val bytes=if(target.offline)OfflineApk.create(workspace,target.sha256){path->
+                    host.assets.open(path).use{it.readBytes()}
+                } else if(target.archive)ProjectArchive.create(workspace,target.sha256)
                     else workspace.readBytes(target.path).also{check(codingDigest(it)==target.sha256)}
                 ExportStaging.writeVerifiedBytes(bytes,openDestination={contentResolver.openOutputStream(uri,"wt")},
                     readDestination={contentResolver.openInputStream(uri)})
             }
             main{
-                toast(if(saved.isSuccess)tr("Копия сохранена","Copy saved")
+                toast(if(target.offline && saved.isSuccess)tr("APK сохранён без подписи. Установка пока недоступна.","Unsigned APK saved. Signing required.")
+                    else if(target.offline)tr("APK не подтверждён. Проверь ресурсы и обнови список файлов.","APK unverified. Check resources and refresh files.")
+                    else if(saved.isSuccess)tr("Копия сохранена","Copy saved")
                     else tr("Запись копии не подтверждена. Проверь выбранный файл.","Copy could not be verified. Check the selected file."))
             }
         }

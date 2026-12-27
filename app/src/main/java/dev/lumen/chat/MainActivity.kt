@@ -433,7 +433,7 @@ class MainActivity : Activity() {
         settings = ChatSettings()
         paintSystem()
         val frame = base()
-        frame.addView(label("Spark",32f,face=serif).apply { gravity=Gravity.CENTER }, ww())
+        frame.addView(label("Monolith",32f,face=serif).apply { gravity=Gravity.CENTER }, ww())
         runCatching{SparkTimerOperations.restoreOnAppEntry(applicationContext)}
         ChatUiStateQueue.execute {
             try {
@@ -2538,7 +2538,7 @@ class MainActivity : Activity() {
         entry(tr("Входные токены · API","Input tokens · API"),passport.inputTokens?.toString())
         entry(tr("Выходные токены · API","Output tokens · API"),passport.outputTokens?.toString())
         entry(tr("Кешированные токены · API","Cached tokens · API"),passport.cachedTokens?.toString())
-        entry(tr("Оценка контекста · Spark","Context estimate · Spark"),passport.estimatedContextTokens?.toString())
+        entry(tr("Оценка контекста · Monolith","Context estimate · Monolith"),passport.estimatedContextTokens?.toString())
         entry(tr("Бюджет контекста","Context budget"),passport.contextBudget?.toString())
         entry(tr("Начало ответа · локальное время","Response started · local time"),passport.startedAtMillis?.let{
             java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it))
@@ -3059,7 +3059,7 @@ class MainActivity : Activity() {
     }
 
     private fun copyText(value:String) {
-        (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Spark",value))
+        (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Monolith",value))
         if(Build.VERSION.SDK_INT<33) toast(tr("Скопировано","Copied"))
     }
     private fun editMessage(index:Int) {
@@ -4930,7 +4930,7 @@ class MainActivity : Activity() {
         if(version!=null){
             val current=SparkCrashReceipt.currentVersion(this)
             val older=current!=null&&current!=version
-            val saved=tr("Последний отчёт: Spark ${version.name} (${version.code})","Last receipt: Spark ${version.name} (${version.code})")
+            val saved=tr("Последний отчёт: Monolith ${version.name} (${version.code})","Last receipt: Monolith ${version.name} (${version.code})")
             box.addView(label(saved+if(older)tr(" · другая версия приложения"," · different app version")else "",13f,colors.muted)
                 .apply{setPadding(dp(10),0,dp(10),dp(6))},ww())
             box.addView(buttonLink(tr("Сохранить отчёт о вылете","Save crash receipt")){

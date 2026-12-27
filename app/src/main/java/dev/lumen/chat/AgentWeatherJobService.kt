@@ -79,7 +79,7 @@ class AgentWeatherJobService : JobService() {
             val channel="spark_weather"
             nm.createNotificationChannel(NotificationChannel(channel,"Прогноз погоды",NotificationManager.IMPORTANCE_DEFAULT))
             val pending=PendingIntent.getActivity(this,483109,Intent(this,AgentWeatherActivity::class.java).putExtra("scheduledWeather",true),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            val public=Notification.Builder(this,channel).setSmallIcon(android.R.drawable.ic_menu_today).setContentTitle("Spark").setContentText("Прогноз обновлён").build()
+            val public=Notification.Builder(this,channel).setSmallIcon(android.R.drawable.ic_menu_today).setContentTitle("Monolith").setContentText("Прогноз обновлён").build()
             val n=Notification.Builder(this,channel).setSmallIcon(android.R.drawable.ic_menu_today)
               .setContentTitle(f.city.name+" · "+weatherDegrees(f.temperature))
               .setContentText(weatherCondition(f.condition)+"  ·  "+weatherDegrees(f.min)+" / "+weatherDegrees(f.max))

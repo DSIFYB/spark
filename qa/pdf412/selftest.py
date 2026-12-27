@@ -1,10 +1,10 @@
 """Synthetic controls for the checker only. No Android export is exercised here."""
 import tempfile
 from pathlib import Path
-from check import check, source, fitz
+from check import check, source, fitz, CASES
 
 
-def write(path, numbered, fault):
+def write(path, numbered, fault, align="right", cover=False):
     with fitz.open() as doc:
         for i in range(1, 16):
             p = doc.new_page(width=595, height=842)
@@ -15,18 +15,20 @@ def write(path, numbered, fault):
             if not (bad and fault == "missing"):
                 p.insert_text((x,119), f"Section {i:02} end", fontsize=size,
                               color=(1,1,1) if bad and fault == "white" else (0,0,0))
-            if numbered:
+            if numbered and not (cover and i==1):
                 text = "3" if bad and fault == "footer" else str(i)
-                p.insert_text((524-fitz.get_text_length(text, fontsize=9),807), text, fontsize=9)
+                width = fitz.get_text_length(text, fontsize=9)
+                x = {"left":71, "center":(595-width)/2, "right":524-width}[align]
+                p.insert_text((x,807), text, fontsize=9)
         doc.save(path)
 
 
 with tempfile.TemporaryDirectory() as root:
-    for numbered in (False, True):
-        assert source(numbered).count("[PAGE_BREAK]") == 14
-        path = Path(root) / f"{numbered}.pdf"
-        write(path, numbered, None)
-        check(path, numbered)
+    for numbered, name, align, cover in CASES:
+        assert source(numbered, align, cover).count("[PAGE_BREAK]") == 14
+        path = Path(root) / f"{name}.pdf"
+        write(path, numbered, None, align, cover)
+        check(path, numbered, align, cover)
     for fault in ("margin","size","missing","white","footer"):
         path = Path(root) / f"{fault}.pdf"
         write(path, True, fault)
@@ -36,4 +38,4 @@ with tempfile.TemporaryDirectory() as root:
             assert "page 8:" in str(exc)
         else:
             raise AssertionError(fault)
-    print("PASS 2 positive and 5 negative controls, synthetic PDFs only")
+    print("PASS 4 positive and 5 negative controls, synthetic PDFs only")

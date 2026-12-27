@@ -193,15 +193,17 @@ class DocumentEditorActivity:Activity(){
         val lines=field(tr("Межстрочный интервал","Line spacing"),PageStyle.intervals.map{"$it%"},
             PageStyle.intervals.indexOf(if(word)layout.line*100/240 else page.spacing))
         val alignments=listOf("left","center","right")
-        val footer=if(word)field(tr("Номер страницы","Page number"),listOf(tr("Слева","Left"),tr("По центру","Center"),tr("Справа","Right")),alignments.indexOf(layout.footer)) else null
+        val footer=field(tr("Номер страницы","Page number"),listOf(tr("Слева","Left"),tr("По центру","Center"),tr("Справа","Right")),alignments.indexOf(if(word)layout.footer else page.footer))
         val numbers=android.widget.CheckBox(this).apply{
             text=tr("Номера страниц","Page numbers");setTextColor(ink);isChecked=if(word)layout.numbered else page.numbered
         }
         form.addView(numbers,ww())
         val hideCover=android.widget.CheckBox(this).apply{
-            text=tr("Без номера на титульном листе","Hide first page number");setTextColor(ink);isChecked=layout.hideFirst
+            text=tr("Без номера на титульном листе","Hide first page number");setTextColor(ink);isChecked=if(word)layout.hideFirst else page.hideFirst
         }
-        if(word)form.addView(hideCover,ww())
+        form.addView(hideCover,ww())
+        fun toggleFooter(){hideCover.isEnabled=numbers.isChecked;footer.isEnabled=numbers.isChecked}
+        toggleFooter();numbers.setOnCheckedChangeListener{_,_->toggleFooter()}
         form.addView(label(tr("Оформление применяется при экспорте. Предпросмотр приблизительный.","Applied at export. Preview is approximate."),12f,muted),ww())
         fun change(header:String){
             if(!editable()||parent!=version||text()!=original)return
@@ -218,7 +220,7 @@ class DocumentEditorActivity:Activity(){
                 val margins=fields.map{marginChoices[it.selectedItemPosition]}
                 val spacing=PageStyle.intervals[lines.selectedItemPosition]
                 if(!word){
-                    change(PageStyle(PageStyle.fonts[font.selectedItemPosition],pt,margins.single(),spacing,numbers.isChecked).header())
+                    change(PageStyle(PageStyle.fonts[font.selectedItemPosition],pt,margins.single(),spacing,numbers.isChecked,hideCover.isChecked,alignments[footer.selectedItemPosition]).header())
                 }else{
                     val face=listOf("Arial","TNR","Calibri")[font.selectedItemPosition]
                     val indent=mapOf(0 to "0",283 to "5",567 to "10",709 to "12.5",850 to "15").getValue(layout.indent)
@@ -229,7 +231,7 @@ class DocumentEditorActivity:Activity(){
                         append(" margins_mm="+margins.joinToString(",")+" first_mm="+indent)
                         if(layout.bodyJustified)append(" body=justify")
                         if(layout.titleCentered)append(" title=center")
-                        append(" footer="+alignments[footer!!.selectedItemPosition])
+                        append(" footer="+alignments[footer.selectedItemPosition])
                         if(!numbers.isChecked)append(" numbers=off")
                         if(hideCover.isChecked)append(" cover=hide")
                         append("]\n")

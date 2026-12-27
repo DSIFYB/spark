@@ -577,7 +577,7 @@ internal class SparkMascotView(context:Context,
     private fun updateAccessibility(){
         importantForAccessibility=if(decorative)IMPORTANT_FOR_ACCESSIBILITY_NO else IMPORTANT_FOR_ACCESSIBILITY_YES
         contentDescription=if(decorative)null else when(state){
-            State.IDLE -> "Spark"
+            State.IDLE -> "Monolith"
             State.PREPARING -> "Spark готовит задачу"
             State.WORKING -> "Spark выполняет задачу"
             State.READY -> "Spark готов"
