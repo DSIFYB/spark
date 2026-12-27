@@ -161,7 +161,8 @@ internal class SparkComposerDock(
         private var focusMotion:ValueAnimator?=null
         init{
             cornerRadius=SparkDesignTokens.Shape.COMPOSER_RADIUS_DP*density
-            setColor(p.surface)
+            orientation=GradientDrawable.Orientation.TL_BR
+            colors=GlassSurface.tint(p.surface,focusColor,dark)
             setStroke(strokeWidth,edge)
         }
         fun active(value:Boolean,animate:Boolean=true){
@@ -188,7 +189,7 @@ internal class SparkComposerDock(
     }
 
     companion object {
-        /** Light, singular composer surface: opaque paper with a quiet edge.
+        /** Light, singular composer surface: translucent surface with a focus edge.
          * Selected navigation is intentionally not another enclosing capsule. */
         fun surface(context:Context,dark:Boolean):GradientDrawable=ComposerSurface(context,dark)
 

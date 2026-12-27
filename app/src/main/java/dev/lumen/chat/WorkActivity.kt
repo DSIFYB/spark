@@ -2547,7 +2547,7 @@ internal class WorkController(private val host:Activity,private val attachConten
             if(saving||WorkCoordinator.isActive())return@button
             val filename=path.text.toString().trim()
             val source=body.text.toString()
-            if(!CodingWorkspace.validRelativePath(filename)||source.toByteArray().size>CodingWorkspace.MAX_FILE_BYTES){
+            if(!CodingWorkspace.validRelativePath(filename)||Utf8Size.bytes(source)>CodingWorkspace.MAX_FILE_BYTES){
                 toast(tr("Проверь путь и размер файла (до 256 КиБ).","Check the path and size (up to 256 KiB)."));return@button
             }
             saving=true;body.isEnabled=false;path.isEnabled=false

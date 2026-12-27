@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Monolith 6.0 · Макет интерфейса</title>
+<title>Monolith 6.0.2 · Макет интерфейса</title>
 <style>
 @font-face{font-family:Golos;src:url(../../app/src/main/assets/fonts/golos.ttf);font-weight:400 900}
 *{box-sizing:border-box}
@@ -46,6 +46,17 @@ dialog button{color:var(--accent);display:block;text-align:left;width:100%}
 #rail::-webkit-slider-thumb{appearance:none;width:26px;height:26px;border-radius:50%;background:repeating-linear-gradient(90deg,var(--card) 0 2px,transparent 2px 4px) center/10px 10px no-repeat var(--accent)}
 @media(max-width:359px){main{padding-inline:14px}h1{font-size:29px}.item{gap:8px}.item span{font-size:15px}article{padding-inline:11px}}
 @media(max-height:735px){section{margin-top:6px}.item{padding:10px 0}h1{margin:9px 0}}
+
+main{--glass:linear-gradient(135deg,#fffffff5,#ffffffc4 48%,#eef1fbdd);--rim:#ffffffca}
+main.dark{--glass:linear-gradient(135deg,#303136f5,#1a1c21d4 48%,#262a35dd);--rim:#ffffff28}
+h1{font-size:clamp(28px,8.4vw,34px);font-weight:750}
+article{background:none;border:none;padding:0}
+.item,.item+.item,aside{background:var(--glass);border:1px solid var(--rim);border-radius:22px}
+.item{padding:12px 13px;font-weight:650;min-height:64px}
+.item+.item{margin-top:8px}
+nav{background:linear-gradient(135deg,#f6f7fa,#e6e9f2);border:1px solid var(--rim)}
+.dark nav{background:linear-gradient(135deg,#363943,#21252f)}
+aside{border-color:var(--line);border-radius:26px}
 </style>
 <main>
 <header><button id="menu" aria-label="Студия"></button>DeepSeek<button id="theme" aria-label="Сменить тему"></button></header>

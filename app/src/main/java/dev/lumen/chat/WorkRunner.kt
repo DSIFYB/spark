@@ -1459,7 +1459,7 @@ internal object WorkRunner {
             }
         }
         fun validateRequest(messages:List<RequestMessage>){
-            if(messages.sumOf{it.text.toByteArray(Charsets.UTF_8).size.toLong()}>MAX_REQUEST_BYTES)
+            if(messages.sumOf{Utf8Size.bytes(it.text).toLong()}>MAX_REQUEST_BYTES)
                 throw WorkFailure("Выбранные материалы и черновик слишком объёмны для одного шага. Сократи исходные документы.")
         }
         fun reserve(which:String,parallel:Boolean=false){
@@ -1556,7 +1556,7 @@ internal object WorkRunner {
                 call.check()
                 if(runCalls>=runLimit())throw WorkPaused()
                 val base=messages()
-                val baseBytes=base.sumOf{it.text.toByteArray(Charsets.UTF_8).size}
+                val baseBytes=base.sumOf{Utf8Size.bytes(it.text)}
                 val context=WorkDocumentTools.context(task,(MAX_REQUEST_BYTES-baseBytes-48_000).coerceAtLeast(0))
                 val packet=JSONObject(base.last().text)
                     .put("document_access_scope",WorkDocumentTools.scope(task))
@@ -2544,7 +2544,7 @@ internal object WorkRunner {
                                     }
                                     repair[0]=repair[0].copy(text=repair[0].text+"\n"+IndexedDocumentSections.correctionGuidance(indexed,deficits))
                                     repair[repair.lastIndex]=repair.last().copy(text=packet.toString())
-                                    if(repair.sumOf{it.text.toByteArray(Charsets.UTF_8).size.toLong()}>MAX_REQUEST_BYTES)
+                                    if(repair.sumOf{Utf8Size.bytes(it.text).toLong()}>MAX_REQUEST_BYTES)
                                         throw WorkFailure(issue+" Объём материалов не позволяет безопасно исправить разделы за один запрос."+stateNote)
                                     update{it.copy(events=it.events+event("Проверка объёма: исправляю только разделы ${deficits.joinToString(", "){d->d.index.toString()}}."))}
                                     val correctedRaw=model(repair,"исправление объёма разделов")

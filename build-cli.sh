@@ -11,6 +11,7 @@ SDK="$TC/sdk"; BT="$SDK/android-15"; AJ="$SDK/android-35/android.jar"; C="$TC/co
 OUT=$(realpath -m "${SPARK_BUILD_OUT:-$PWD/out}"); B="$OUT/work"
 sha256sum -c native-calculator-sha256.txt
 sha256sum -c native-quickjs-sha256.txt
+sha256sum -c native-size-sha256.txt
 sha256sum -c web-libraries-sha256.txt
 mapfile -t WEB_JARS < <(awk '{print $2}' web-libraries-sha256.txt)
 WEB_CP=$(IFS=:; echo "${WEB_JARS[*]}")
@@ -27,7 +28,7 @@ publish(){
 cp -R app/src/main/assets/. "$B/assets/"
 cp -R "$P/extracted/assets/." "$B/assets/"
 "$BT/aapt2" compile --dir app/src/main/res -o "$B/resources.zip"
-"$BT/aapt2" link -I "$AJ" --manifest app/src/main/AndroidManifest.xml --min-sdk-version 26 --target-sdk-version 34 --version-code 100 --version-name 6.0.1 -A "$B/assets" -o "$B/base.apk" "$B/resources.zip"
+"$BT/aapt2" link -I "$AJ" --manifest app/src/main/AndroidManifest.xml --min-sdk-version 26 --target-sdk-version 34 --version-code 101 --version-name 6.0.2 -A "$B/assets" -o "$B/base.apk" "$B/resources.zip"
 mapfile -t FILES < <(find app/src/main/java -name '*.kt' | sort)
 CP="$AJ:$C/stdlib.jar:$P/extracted/classes.jar:$P/bcprov.jar:$P/bcpkix.jar:$P/bcutil.jar:$WEB_CP"
 java -Xmx2g -cp "$C/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 11 -cp "$CP" -d "$B/app.jar" "${FILES[@]}"
@@ -61,6 +62,7 @@ with zipfile.ZipFile(p/'base.apk','a',zipfile.ZIP_DEFLATED) as z:
   qjs=pathlib.Path('app/src/main/jniLibs')/abi/'libspark_quickjs_jni.so'
   if not qjs.is_file(): raise SystemExit(f'Missing verified QuickJS worker for {abi}')
   add(qjs,f'lib/{abi}/libspark_quickjs_jni.so')
+  add(f.parent/'libmonolith_size.so',f'lib/{abi}/libmonolith_size.so')
 PY
 "$BT/zipalign" -f -P 16 4 "$B/base.apk" "$B/aligned.apk"
 "$BT/zipalign" -c -P 16 4 "$B/aligned.apk"
@@ -72,7 +74,7 @@ KEY="${LUMEN_KEYSTORE:?Signing requires an explicitly supplied private keystore}
 : "${LUMEN_KEY_PASSWORD:?Supply signing key password securely via environment}"
 : "${LUMEN_KEY_ALIAS:?Supply signing key alias}"
 if [ ! -f "$KEY" ]; then echo "Signing keystore unavailable" >&2; exit 1; fi
-"$BT/apksigner" sign --ks "$KEY" --ks-pass env:LUMEN_KEYSTORE_PASSWORD --key-pass env:LUMEN_KEY_PASSWORD --ks-key-alias "$LUMEN_KEY_ALIAS" --out "$OUT/Monolith-6.0.1.apk" "$B/aligned.apk"
-"$BT/apksigner" verify --verbose "$OUT/Monolith-6.0.1.apk"
-"$BT/aapt" dump badging "$OUT/Monolith-6.0.1.apk" | sed -n '1,15p'
-sha256sum "$OUT/Monolith-6.0.1.apk"
+"$BT/apksigner" sign --ks "$KEY" --ks-pass env:LUMEN_KEYSTORE_PASSWORD --key-pass env:LUMEN_KEY_PASSWORD --ks-key-alias "$LUMEN_KEY_ALIAS" --out "$OUT/Monolith-6.0.2.apk" "$B/aligned.apk"
+"$BT/apksigner" verify --verbose "$OUT/Monolith-6.0.2.apk"
+"$BT/aapt" dump badging "$OUT/Monolith-6.0.2.apk" | sed -n '1,15p'
+sha256sum "$OUT/Monolith-6.0.2.apk"

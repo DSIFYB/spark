@@ -70,7 +70,7 @@ internal object WorkDocumentTools {
     fun result(action:Action,data:JSONObject)=data.put("tool",name(action)).put("ok",true)
     fun failure(action:Action)=JSONObject().put("tool",name(action)).put("source",action.source).put("ok",false)
         .put("error","Original unavailable or unreadable; no text was returned.").toString()
-    private fun bytes(raw:String)=raw.toByteArray(Charsets.UTF_8).size
+    private fun bytes(raw:String)=Utf8Size.bytes(raw)
     fun receiptBytes(r:WorkDocumentReceipt)=bytes(r.request)+bytes(r.result)
     fun valid(task:WorkTask,r:WorkDocumentReceipt):Boolean{
         if(r.attempt !in 1..task.modelCalls||r.afterAddenda !in 0..task.addenda.size||

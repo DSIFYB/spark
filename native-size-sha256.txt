@@ -1,0 +1,2 @@
+3edc1b953c1a2cbdc08628c653c17ea068535735d3d88bb204db7b8f8d71a2ce  app/src/main/jniLibs/arm64-v8a/libmonolith_size.so
+5718928e366ef22f212fb318e226b8497aaf119386a2459fba89a641cc321c16  app/src/main/jniLibs/x86_64/libmonolith_size.so

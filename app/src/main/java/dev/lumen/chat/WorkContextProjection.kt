@@ -27,7 +27,7 @@ internal object WorkContextProjection {
      * envelope, tool receipts, future calls, or provider tokenizer/billing. */
     fun inputTokenEstimate(prompt:String,attachments:List<String>,addenda:List<String> = emptyList()):Long{
         val byteCount=sequenceOf(prompt).plus(attachments.asSequence()).plus(addenda.asSequence())
-            .sumOf{it.toByteArray(Charsets.UTF_8).size.toLong()}
+            .sumOf{Utf8Size.bytes(it).toLong()}
         return (byteCount+2L)/3L
     }
 

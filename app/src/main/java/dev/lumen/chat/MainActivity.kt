@@ -1712,16 +1712,16 @@ class MainActivity : Activity() {
         val p=SparkVisualStyle.palette(this@MainActivity,darkMode)
         val accent=SparkAccent.color(this@MainActivity,darkMode,p.highlight)
         minimumHeight=dp(64)
-        background=RippleDrawable(ColorStateList.valueOf(p.press),card(p.surface,19,p.line),card(Color.WHITE,19))
+        background=RippleDrawable(ColorStateList.valueOf(p.press),GlassSurface.panel(p.surface,accent,darkMode,dp(22),dp(1)),card(Color.WHITE,22))
         setPaddingRelative(dp(13),dp(12),dp(12),dp(12))
         isFocusable=true;contentDescription=if(note.isBlank())title else "$title. $note"
         addView(decorative(symbol).apply{
-            glyphColor=accent;background=card(SettingsChrome.mix(p.surface,accent,if(darkMode).14f else .09f),13)
+            glyphColor=accent;background=card(SettingsChrome.mix(p.surface,accent,if(darkMode).11f else .07f),13)
         },lp(dp(40),dp(40)))
         val copy=vbox().apply{
             setPaddingRelative(dp(12),0,dp(6),0)
             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            addView(label(title,16f,p.ink,SparkTypography.ui(this@MainActivity,680)).apply{letterSpacing=-.017f},ww())
+            addView(label(title,16f,p.ink,SparkTypography.ui(this@MainActivity,650)).apply{letterSpacing=-.017f},ww())
             if(note.isNotBlank())addView(label(note,13f,p.muted).apply{setPadding(0,dp(3),0,0)},ww())
         }
         addView(copy,lp(0,-2,1f))
@@ -1771,11 +1771,11 @@ class MainActivity : Activity() {
         },lp(-2,-2))
         welcome.addView(brand,ww())
         space(welcome,if(compact)12 else 20)
-        welcome.addView(label(tr("Что создадим?","What shall we make?"),if(compact)29f else 36f,p.ink,headingFace()).apply{
+        welcome.addView(label(tr("Что создадим?","What shall we make?"),if(compact)28f else 34f,p.ink,SparkTypography.ui(this@MainActivity,750)).apply{
             letterSpacing=-.04f;accessibilityHeadingCompat();setLineSpacing(0f,1f)
         },ww())
         space(welcome,if(compact)14 else 20)
-        val tabs=row().apply{background=card(p.soft,19);setPadding(dp(3),dp(3),dp(3),dp(3))}
+        val tabs=row().apply{background=GlassSurface.panel(p.soft,accent,darkMode,dp(20),dp(1));setPadding(dp(3),dp(3),dp(3),dp(3))}
         val items=vbox()
         val labels=listOf(tr("Текст","Write"),tr("Код","Code"),tr("Поиск","Explore"))
         val buttons=labels.map{title->label(title,14f,p.muted,medium()).apply{
