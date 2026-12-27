@@ -65,9 +65,10 @@ private fun scanMatches(text:String,body:Int,query:String,onHit:(Int)->Unit){
 
 internal object DocumentFind {
     data class Hit(val start:Int,val number:Int,val total:Int)
-    fun next(text:String,query:String,from:Int):Hit?{
+    fun next(text:String,query:String,from:Int,backward:Boolean=false):Hit?{
         if(query.isBlank())return null
         var first=-1
+        var last=-1
         var selected=-1
         var number=0
         var total=0
@@ -77,11 +78,13 @@ internal object DocumentFind {
             scanMatches(text,body,query){pos->
                 total++
                 if(first<0)first=pos
-                if(selected<0 && pos>=from){selected=pos;number=total}
+                last=pos
+                if(if(backward)pos<from else selected<0 && pos>=from){selected=pos;number=total}
             }
         }catch(_:java.util.concurrent.CancellationException){return null}
         return when{
             first<0->null
+            selected<0&&backward->Hit(last,total,total)
             selected<0->Hit(first,1,total)
             else->Hit(selected,number,total)
         }
@@ -90,7 +93,7 @@ internal object DocumentFind {
 
 internal data class DocumentReplacement(val value:String,val count:Int){
     companion object{
-        fun prepare(format:ArtifactFormat,raw:String,query:String,replacement:String):DocumentReplacement{
+        fun prepare(format:ArtifactFormat,raw:String,query:String,replacement:String,onlyAt:Int?=null):DocumentReplacement{
             require(query.isNotBlank()&&query.length<=128&&replacement.length<=512)
             require((query+replacement).none{it=='\n'||it=='\r'})
             val limit=WorkDocumentText.MAX_DOCUMENT_CHARS
@@ -101,11 +104,13 @@ internal data class DocumentReplacement(val value:String,val count:Int){
             var copied=0
             var count=0
             scanMatches(raw,layout.bodyOffset,query){hit->
+                if(onlyAt!=null&&onlyAt!=hit)return@scanMatches
                 require(result.length+hit-copied+replacement.length<=limit)
                 result.append(raw,copied,hit).append(replacement)
                 copied=hit+query.length
                 count++
             }
+            require(onlyAt==null||count==1)
             require(result.length+raw.length-copied<=limit)
             val value=result.append(raw,copied,raw.length).toString()
             require(WorkDocumentText.validStored(format,value))

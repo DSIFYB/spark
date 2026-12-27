@@ -82,6 +82,8 @@ class DocumentEditorActivity:Activity(){
     private lateinit var pager:LinearLayout
     private lateinit var previous:TextView
     private lateinit var next:TextView
+    private lateinit var matchBar:LinearLayout
+    private lateinit var modeTabs:LinearLayout
     private lateinit var viewTab:TextView
     private lateinit var editTab:TextView
     private lateinit var root:LinearLayout;private lateinit var filename:TextView;private lateinit var versionButton:TextView
@@ -256,13 +258,22 @@ class DocumentEditorActivity:Activity(){
         },LinearLayout.LayoutParams(dp(48),dp(48)))
         head.addView(versionButton,LinearLayout.LayoutParams(-2,-2))
         root.addView(head,ww())
-        val tabs=row()
+        val tabs=row().apply{
+            background=GlassSurface.panel(soft,palette.highlight,dark,dp(20),dp(1))
+            setPadding(dp(3),dp(3),dp(3),dp(3))
+        }
+        modeTabs=tabs
         viewTab=action(tr("Документ","Document")){switchMode(true)}
         editTab=action(tr("Текст","Text")){switchMode(false)}
         tabs.addView(viewTab,LinearLayout.LayoutParams(0,-2,1f));tabs.addView(View(this),LinearLayout.LayoutParams(dp(5),1))
         tabs.addView(editTab,LinearLayout.LayoutParams(0,-2,1f))
-        tabs.addView(action("Aa"){pageOptions()}.apply{contentDescription=tr("Оформление страницы","Page style")},LinearLayout.LayoutParams(dp(54),-2))
-        root.addView(tabs,ww());gap(root,5)
+        tabs.addView(action("Aa"){pageOptions()}.apply{background=tap(Color.TRANSPARENT);contentDescription=tr("Оформление страницы","Page style")},LinearLayout.LayoutParams(dp(54),-2))
+        root.addView(tabs,ww())
+        matchBar=row().apply{
+            background=GlassSurface.panel(soft,palette.highlight,dark,dp(20),dp(1))
+            visibility=View.GONE
+        }
+        root.addView(matchBar,ww());gap(root,5)
         editor=EditText(this).apply{
             setTextColor(ink);setHintTextColor(muted);typeface=Typeface.create(type,Typeface.NORMAL);textSize=14f
             inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -278,7 +289,7 @@ class DocumentEditorActivity:Activity(){
                 override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
                 override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){
                     if(replacing)return
-                    revision++;dirty=true;proposal=null;message=tr("Черновик","Draft");renderState()
+                    closeMatches();revision++;dirty=true;proposal=null;message=tr("Черновик","Draft");renderState()
                     removeCallbacks(draftWrite);postDelayed(draftWrite,550)
                     if(previewMode)queuePreview()
                 }
@@ -318,6 +329,7 @@ class DocumentEditorActivity:Activity(){
         setContentView(root);root.requestFocus();switchMode(previewMode);renderState()
     }
     private fun switchMode(visual:Boolean){
+        if(visual)closeMatches()
         if(!visual&&previewMode){
             pendingPreviewScroll=previewScroll.scrollY.coerceAtLeast(0)
             previewEpoch++;previewJob?.cancel(true)
@@ -326,7 +338,7 @@ class DocumentEditorActivity:Activity(){
         editor.visibility=if(visual)View.GONE else View.VISIBLE
         previewScroll.visibility=if(visual)View.VISIBLE else View.GONE
         pager.visibility=if(visual)View.VISIBLE else View.GONE
-        fun tab(view:TextView,selected:Boolean){view.background=tap(if(selected)SparkVisualStyle.palette(this,dark).selection else bg);view.setTextColor(if(selected)ink else muted);view.isSelected=selected}
+        fun tab(view:TextView,selected:Boolean){view.background=tap(if(selected)SparkVisualStyle.palette(this,dark).surface else Color.TRANSPARENT);view.setTextColor(if(selected)ink else muted);view.isSelected=selected}
         tab(viewTab,visual);tab(editTab,!visual)
         if(visual){
             (getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(editor.windowToken,0)
@@ -640,7 +652,7 @@ class DocumentEditorActivity:Activity(){
         val selection=if(keepPlace)DocumentPreviewViewport.caret(value,editor.selectionStart,editor.selectionEnd,value==text())
             else DocumentPreviewViewport.Selection(0,0)
         previewEpoch++;previewJob?.cancel(true);pageRenderEpoch++
-        parent=number;revision++;dirty=false;proposal=null;replacing=true
+        closeMatches();parent=number;revision++;dirty=false;proposal=null;replacing=true
         try{editor.setText(value);editor.setSelection(selection.start,selection.end)}finally{replacing=false}
         editor.clearFocus();root.requestFocus()
         previewPlan=null;previewPage=if(keepPlace)oldPage else 0
@@ -652,7 +664,7 @@ class DocumentEditorActivity:Activity(){
     private var lastQuery=""
     private var searchTicket=0
     private var searchJob:java.util.concurrent.Future<*>?=null
-    private fun replaceInDraft(query:String){
+    private fun replaceInDraft(query:String,onlyAt:Int?=null){
         if(!editable()||proposal!=null||query.isBlank()){
             toast(tr("Введи текст для поиска и заверши текущую правку.","Enter a query and finish the current edit."))
             return
@@ -666,7 +678,7 @@ class DocumentEditorActivity:Activity(){
             hint=tr("Оставь пустым для удаления","Leave empty to remove")
         }
         fun current()=editable()&&proposal==null&&source===src&&stamp==revision&&version==parent&&text()==raw
-        alert().setTitle(tr("Заменить все совпадения","Replace all"))
+        alert().setTitle(if(onlyAt==null)tr("Заменить все совпадения","Replace all") else tr("Заменить совпадение","Replace match"))
             .setMessage(tr("Без учёта регистра. Найти «$query»","Ignoring case. Find “$query”"))
             .setView(field)
             .setNegativeButton(tr("Отмена","Cancel"),null)
@@ -677,13 +689,15 @@ class DocumentEditorActivity:Activity(){
                 searchJob?.cancel(true)
                 searchJob=worker.submit{
                     val attempt=try{
-                        Result.success(DocumentReplacement.prepare(src.format,raw,query,replacement))
+                        val plan=DocumentReplacement.prepare(src.format,raw,query,replacement,onlyAt)
+                        val preview=SourceChange.between(raw,plan.value).preview()
+                        Result.success(plan to preview)
                     }catch(_:java.util.concurrent.CancellationException){return@submit}
                     catch(e:IllegalArgumentException){Result.failure(e)}
                     catch(e:OutOfMemoryError){Result.failure(e)}
                     main{
                         if(ticket!=searchTicket||!current())return@main
-                        val plan=attempt.getOrNull()
+                        val plan=attempt.getOrNull()?.first
                         if(plan==null){
                             toast(if(attempt.exceptionOrNull() is OutOfMemoryError)
                                 tr("Недостаточно памяти для замены. Черновик не изменён.","Not enough memory to replace text. Draft unchanged.")
@@ -691,14 +705,14 @@ class DocumentEditorActivity:Activity(){
                             return@main
                         }
                         if(plan.value==raw){toast(tr("Нет изменений","No changes"));return@main}
-                        val diff=SourceChange.between(raw,plan.value)
                         alert().setTitle(tr("Совпадений — ","Matches · ")+plan.count)
-                            .setMessage(diff.preview())
+                            .setMessage(attempt.getOrThrow().second)
                             .setNegativeButton(tr("Отмена","Cancel"),null)
                             .setPositiveButton(tr("В черновик","Apply to draft")){_,_->
                                 if(ticket==searchTicket&&current()){
                                     switchMode(false)
                                     editor.text.replace(0,raw.length,plan.value)
+                                    if(onlyAt!=null)editor.setSelection((onlyAt+replacement.length).coerceAtMost(editor.length()))
                                     lastQuery=query
                                 }
                             }.show()
@@ -722,23 +736,58 @@ class DocumentEditorActivity:Activity(){
                 if(query.isBlank()||!editable())return@setPositiveButton
                 val from=if(query==lastQuery)editor.selectionEnd else 0
                 lastQuery=query
-                val raw=text()
-                val stamp=revision
-                val ticket=++searchTicket
-                searchJob?.cancel(true)
-                searchJob=worker.submit{
-                    val hit=DocumentFind.next(raw,query,from)
-                    main{
-                        if(ticket!=searchTicket||stamp!=revision||!editable()||text()!=raw)return@main
-                        if(hit==null){toast(tr("Совпадений нет","No matches"));return@main}
-                        switchMode(false)
-                        editor.requestFocus()
-                        editor.setSelection(hit.start,hit.start+query.length)
-                        editor.bringPointIntoView(hit.start)
-                        toast(tr("Совпадение ","Match ")+hit.number+" / "+hit.total)
-                    }
-                }
+                seekMatch(query,from,false)
             }.show()
+    }
+
+    private fun closeMatches(){
+        searchTicket++
+        searchJob?.cancel(true)
+        if(::matchBar.isInitialized){
+            matchBar.removeAllViews()
+            matchBar.visibility=View.GONE
+            modeTabs.visibility=View.VISIBLE
+        }
+    }
+
+    private fun seekMatch(query:String,from:Int,backward:Boolean){
+        if(!editable())return
+        val raw=text()
+        val stamp=revision
+        val ticket=++searchTicket
+        searchJob?.cancel(true)
+        searchJob=worker.submit{
+            val hit=DocumentFind.next(raw,query,from,backward)
+            main{
+                if(ticket!=searchTicket||stamp!=revision||!editable()||text()!=raw)return@main
+                if(hit==null){closeMatches();toast(tr("Совпадений нет","No matches"));return@main}
+                switchMode(false)
+                editor.requestFocus()
+                editor.setSelection(hit.start,hit.start+query.length)
+                editor.bringPointIntoView(hit.start)
+                modeTabs.visibility=View.GONE
+                matchBar.removeAllViews()
+                matchBar.visibility=View.VISIBLE
+                val count=label("${hit.number} / ${hit.total}",13f,ink,true).apply{
+                    gravity=Gravity.CENTER
+                    accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+                }
+                matchBar.addView(count,LinearLayout.LayoutParams(0,-2,1f))
+                fun control(symbol:String,description:String,run:()->Unit){
+                    matchBar.addView(action(symbol,onTap=run).apply{
+                        contentDescription=description;tooltipText=description
+                        setPadding(0,0,0,0);background=tap(Color.TRANSPARENT)
+                        textSize=19f
+                    },LinearLayout.LayoutParams(dp(48),-2))
+                }
+                control("↑",tr("Предыдущее совпадение","Previous match")){seekMatch(query,hit.start,true)}
+                control("↓",tr("Следующее совпадение","Next match")){seekMatch(query,hit.start+query.length,false)}
+                control("⇄",tr("Заменить совпадение","Replace match")){
+                    if(stamp==revision)replaceInDraft(query,hit.start)
+                }
+                control("×",tr("Закрыть поиск","Close search")){closeMatches()}
+            }
+        }
     }
 
     private fun showVersions(){

@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Monolith · Макет поиска в документе</title>
+<style>
+@font-face{font-family:Golos;src:url(../../app/src/main/assets/fonts/golos.ttf);font-weight:400 900}
+*{box-sizing:border-box}
+body{margin:0;background:#dfe3eb;display:grid;place-items:center;min-height:100dvh;font:460 15px Golos,sans-serif}
+main{--bg:#f7f7f5;--ink:#15161b;--soft:#edeef1;--accent:#3454bd;--muted:#555b67;--rim:white;--selection:#cddcff;width:min(100%,411px);height:min(844px,100dvh);background:var(--bg);color:var(--ink);display:flex;flex-direction:column;gap:8px;padding:12px}
+main.dark{--bg:#101114;--ink:#f5f5f7;--soft:#23262e;--accent:#a4bbff;--muted:#b5b9c4;--rim:#ffffff25;--selection:#37528b}
+@media(min-width:450px){main{border-radius:26px;height:min(844px,94dvh)}}
+header,nav,footer{display:flex;align-items:center;gap:4px}
+b{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:18px}
+button,input{font:620 14px Golos;color:inherit;background:transparent;border:none;border-radius:15px;min-width:44px;min-height:48px;cursor:pointer}
+button:hover{background:var(--soft);color:var(--accent)}
+header button,nav button{font-size:21px}
+nav{border:1px solid var(--rim);border-radius:20px;background:linear-gradient(145deg,var(--rim),transparent 40%,color-mix(in srgb,var(--accent) 10%,transparent)) var(--soft)}
+output{text-align:center;flex:1;font-size:14px}
+article{white-space:pre-wrap;overflow:auto;line-height:1.55;flex:1;border-radius:12px;background:var(--soft);padding:16px}
+mark{color:inherit;background:var(--selection);border-radius:3px}
+small{color:var(--muted)}
+footer button{flex:1}
+.primary{color:var(--bg);background:var(--ink)}
+dialog{background:var(--bg);color:var(--ink);max-width:90%;border:0;border-radius:20px;padding:20px}
+dialog::backdrop{background:#0007}
+input{display:block;width:100%;background:var(--soft);padding:10px;margin:12px 0;cursor:text}
+dialog button{padding:0 12px}
+</style>
+<main>
+<header><button id="theme" aria-label="Сменить тему">◐</button><b>Город и свет.docx</b><button id="find" aria-label="Поиск"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15L22 22"/></svg></button><span>v1</span></header>
+<nav><output></output><button id="prev" aria-label="Назад">↑</button><button id="next" aria-label="Далее">↓</button><button id="change" aria-label="Заменить">⇄</button><button id="close" aria-label="Скрыть поиск">×</button></nav>
+<article></article>
+<small>Макет · Изменения действуют до перезагрузки</small>
+<footer><button disabled>ИИ</button><button disabled>Сохранить</button><button disabled class="primary">Экспорт</button></footer>
+<dialog><b></b><input maxlength="128"><p></p><button id="cancel">Отмена</button><button class="primary" id="ok"></button></dialog>
+</main>
+<script>
+const $=q=>document.querySelector(q), dialog=$('dialog'), field=$('input')
+let text=`1. Свет в городской среде
+
+Вечером свет меняет облик города. На площади он собирает людей у фонтанов, а в переулках помогает различить ступени и повороты.
+
+1.1. Пешеходные маршруты
+
+Для дорожек в парке подходит мягкий рассеянный свет. Если фонари расположены на одной высоте, глазам проще привыкнуть к переходу от одной освещённой зоны к другой.
+
+1.2. Жилые кварталы
+
+У домов важно направлять свет вниз. Так тротуар остаётся видимым, а окна верхних этажей — тёмными.`
+let term='свет', index=1, offsets=[]
+function draw(){
+ const area=$('article');area.replaceChildren();offsets=[]
+ let i=0
+ while(term && (i=text.toLowerCase().indexOf(term.toLowerCase(),i))>=0){offsets.push(i);i+=term.length}
+ index=offsets.length?(index+offsets.length)%offsets.length:0
+ $('output').textContent=offsets.length?(index+1)+' / '+offsets.length:'Нет'
+ $('#change').disabled=!offsets.length
+ if(!offsets.length){area.textContent=text;return}
+ const start=offsets[index],m=document.createElement('mark')
+ m.textContent=text.slice(start,start+term.length)
+ area.append(text.slice(0,start),m,text.slice(start+term.length))
+ m.scrollIntoView({block:'nearest'})
+}
+$('#theme').onclick=()=>$('main').classList.toggle('dark')
+$('#prev').onclick=()=>{index--;draw()}
+$('#next').onclick=()=>{index++;draw()}
+$('#close').onclick=()=>{$('nav').style.display='none';$('article').textContent=text}
+$('#cancel').onclick=()=>dialog.close()
+function promptBox(title,value,button,action){
+ $('dialog b').textContent=title;field.hidden=false;field.style.display='block';field.value=value
+ $('dialog p').textContent='';$('#ok').textContent=button;$('#ok').onclick=action;dialog.showModal();field.select()
+}
+$('#find').onclick=()=>promptBox('Найти в тексте',term,'Найти',()=>{
+ if(!field.value.trim())return
+ term=field.value;index=0;dialog.close();$('nav').style.display='flex';draw()
+})
+$('#change').onclick=()=>promptBox('Заменить совпадение','','Сравнить',()=>{
+ const start=offsets[index],value=field.value
+ field.style.display='none';$('dialog p').textContent=text.slice(start,start+term.length)+' → '+(value||'Удалить')
+ $('#ok').textContent='В черновик'
+ $('#ok').onclick=()=>{text=text.slice(0,start)+value+text.slice(start+term.length);dialog.close();draw()}
+})
+draw()
+</script></html>

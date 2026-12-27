@@ -39,6 +39,13 @@ fun main(args:Array<String>){
                 val p=DocumentReplacement.prepare(format,input,"тест","💡")
                 check(p.count==offsets.size&&p.value==expected.toString())
                 val from=random.nextInt(input.length+1)
+                val prior=DocumentFind.next(input,"тест",from,true)
+                val j=offsets.indexOfLast{it<from}.let{if(it<0)offsets.lastIndex else it}
+                check(prior==if(offsets.isEmpty())null else DocumentFind.Hit(offsets[j],j+1,offsets.size))
+                if(prior!=null){
+                    val one=DocumentReplacement.prepare(format,input,"тест","💡",prior.start)
+                    check(one.count==1 && one.value==input.replaceRange(prior.start,prior.start+4,"💡"))
+                }
                 val hit=DocumentFind.next(input,"тест",from)
                 val i=offsets.indexOfFirst{it>=from}.coerceAtLeast(0)
                 check(hit==if(offsets.isEmpty())null else DocumentFind.Hit(offsets[i],i+1,offsets.size))
@@ -76,6 +83,20 @@ fun main(args:Array<String>){
             println("find="+hit+" replace="+p.count)
             check(hit.total==p.count && hit.total==1 && hit.start==s.lastIndexOf("TNR"))
             check(DocumentFind.next(s,"SPARK_DOCX_STYLE",0)==null)
+            fun refused(word:String,start:Int)=runCatching{
+                DocumentReplacement.prepare(ArtifactFormat.DOCX,s,word,"X",start)
+            }.exceptionOrNull() is IllegalArgumentException
+            check(refused("TNR",s.indexOf("TNR")))
+            check(refused("PAGE",s.indexOf("PAGE")))
+            check(refused("TNR",hit.start+1))
+            val many="Тест 😀 ТЕСТ тест"
+            val last=DocumentFind.next(many,"тест",0,true)!!
+            check(last.start==many.lastIndexOf("тест") && last.number==3)
+            val second=DocumentFind.next(many,"тест",last.start,true)!!
+            check(second.number==2 && second.start==many.indexOf("ТЕСТ"))
+            check(DocumentReplacement.prepare(ArtifactFormat.DOCX,many,"тест","",second.start).value=="Тест 😀  тест")
+            check(DocumentFind.next(many,"тест",last.start+4)?.start==0)
+            println("PASS backward wrap, selected deletion, protected and stale offsets")
             val pdf="[SPARK_PAGE serif 14 25 150 1]\nserif"
             check(DocumentFind.next(pdf,"serif",0)==DocumentFind.Hit(pdf.lastIndexOf("serif"),1,1))
             check(DocumentReplacement.prepare(ArtifactFormat.PDF,pdf,"serif","body").value==pdf.dropLast(5)+"body")
