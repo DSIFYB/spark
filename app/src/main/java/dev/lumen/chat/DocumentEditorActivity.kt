@@ -161,6 +161,99 @@ class DocumentEditorActivity:Activity(){
             }
         }
     }
+    private fun historyStep(redo:Boolean){
+        if(!editable()||proposal!=null)return
+        val before=revision
+        editor.onTextContextMenuItem(if(redo)android.R.id.redo else android.R.id.undo)
+        if(before==revision)toast(tr("Нет доступных действий","No changes available"))
+    }
+
+    private fun formatRange(heading:Boolean,range:DocumentStructure.SourceRange?=null){
+        if(!editable()||proposal!=null)return
+        if(previewMode&&range==null){
+            toast(tr("Выдели текст на странице и выбери оформление в меню.","Select text on the page and use its formatting menu."))
+            return
+        }
+        val a=range?.start?:minOf(editor.selectionStart,editor.selectionEnd)
+        val b=range?.end?:maxOf(editor.selectionStart,editor.selectionEnd)
+        val raw=text()
+        try{
+            val change=if(heading)DocumentFormatting.heading(raw,a,b) else DocumentFormatting.bold(raw,a,b)
+            editor.text.replace(change.start,change.end,change.insert)
+            editor.setSelection(change.selectStart,change.selectEnd)
+        }catch(_:IllegalArgumentException){
+            toast(tr("Выбери обычный текст в одной строке без служебной разметки.","Choose plain text within one line, outside markup."))
+        }
+    }
+
+    private fun tableForm(){
+        if(!editable()||proposal!=null)return
+        val stamp=revision
+        val version=parent
+        val raw=text()
+        val grid=col()
+        val cells=mutableListOf<MutableList<EditText>>()
+        var columns=2
+        fun cell(r:Int,c:Int)=EditText(this).apply{
+            setSingleLine(true);filters=arrayOf(InputFilter.LengthFilter(128))
+            setTextColor(ink);setHintTextColor(muted);textSize=14f
+            hint=if(r==0)tr("Столбец $c","Column $c") else "$r · $c"
+            contentDescription=if(r==0)hint else tr("Строка $r, столбец $c","Row $r, column $c")
+            typeface=SparkTypography.ui(this@DocumentEditorActivity,if(r==0)680 else 460)
+            minimumHeight=dp(48)
+        }
+        fun appendCell(r:Int,line:LinearLayout){
+            val field=cell(r,cells[r].size+1)
+            cells[r].add(field)
+            line.addView(field,LinearLayout.LayoutParams(dp(124),-2))
+        }
+        fun addRow(){
+            val r=cells.size
+            val line=row()
+            cells.add(mutableListOf())
+            repeat(columns){appendCell(r,line)}
+            grid.addView(line,ww())
+        }
+        repeat(2){addRow()}
+        val box=col().apply{setPadding(dp(12),0,dp(12),dp(8))}
+        box.addView(label(tr("Первая строка — заголовки. Таблица появится в конце документа.","First row contains headings. The table will be appended."),13f,muted),ww())
+        box.addView(HorizontalScrollView(this).apply{addView(grid)},ww())
+        val buttons=row()
+        buttons.addView(action(tr("+ Строка","+ Row")){
+            if(cells.size<21)addRow() else toast(tr("До 20 строк","Up to 20 rows"))
+        },LinearLayout.LayoutParams(0,-2,1f))
+        buttons.addView(action(tr("+ Столбец","+ Column")){
+            if(columns<4){
+                columns++
+                cells.indices.forEach{appendCell(it,grid.getChildAt(it) as LinearLayout)}
+            }else toast(tr("До 4 столбцов","Up to 4 columns"))
+        },LinearLayout.LayoutParams(0,-2,1f))
+        box.addView(buttons,ww())
+        val dialog=alert().setTitle(tr("Таблица","Table")).setView(ScrollView(this).apply{addView(box)})
+            .setNegativeButton(tr("Отмена","Cancel"),null).setPositiveButton(tr("Добавить","Insert"),null).create()
+        dialog.setOnShowListener{
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+                if(!editable()||proposal!=null||stamp!=revision||version!=parent||raw!=text()){
+                    dialog.dismiss();return@setOnClickListener
+                }
+                try{
+                    val rows=cells.map{r->r.map{it.text.toString()}}
+                    val edit=DocumentFormatting.table(raw,rows)
+                    val value=raw+edit.insert
+                    require(WorkDocumentText.validStored(source!!.format,value))
+                    require(DocumentStructure.parse(edit.insert).blocks.singleOrNull() is DocumentStructure.Block.Table)
+                    editor.text.append(edit.insert)
+                    editor.setSelection(editor.length())
+                    dialog.dismiss()
+                    if(previewMode){previewPage=Int.MAX_VALUE;pendingPreviewScroll=0}
+                }catch(_:IllegalArgumentException){
+                    toast(tr("Проверь заголовки, строки и размер документа. Используй простой текст.","Check headings, rows and document length. Use plain text."))
+                }
+            }
+        }
+        dialog.show()
+    }
+
     private fun pageOptions(){
         if(!editable()||proposal!=null){toast(tr("Сначала заверши правку.","Finish the edit first."));return}
         val original=text()
@@ -274,6 +367,20 @@ class DocumentEditorActivity:Activity(){
             visibility=View.GONE
         }
         root.addView(matchBar,ww());gap(root,5)
+        val formatTools=row()
+        fun tool(symbol:String,title:String,run:()->Unit){
+            formatTools.addView(action(symbol,onTap=run).apply{
+                contentDescription=title;tooltipText=title;background=tap(Color.TRANSPARENT)
+                setPadding(0,0,0,0);textSize=17f
+                typeface=SparkTypography.ui(this@DocumentEditorActivity,if(symbol=="B")790 else 640)
+            },LinearLayout.LayoutParams(0,-2,1f))
+        }
+        tool("↶",tr("Отменить","Undo")){historyStep(false)}
+        tool("↷",tr("Повторить","Redo")){historyStep(true)}
+        tool("B",tr("Полужирный","Bold")){formatRange(false)}
+        tool("H",tr("Заголовок","Heading")){formatRange(true)}
+        tool("⊞",tr("Добавить таблицу","Insert table")){tableForm()}
+        root.addView(formatTools,ww())
         editor=EditText(this).apply{
             setTextColor(ink);setHintTextColor(muted);typeface=Typeface.create(type,Typeface.NORMAL);textSize=14f
             inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -535,12 +642,15 @@ class DocumentEditorActivity:Activity(){
         updatePager()
     }
     private fun attachSelection(view:TextView,anchor:DocumentStructure.SourceRange,sourceSlices:List<DocumentStructure.SourceSlice>){
+        val boldId=View.generateViewId();val headingId=View.generateViewId()
         val editId=View.generateViewId();val aiId=View.generateViewId();val noteId=View.generateViewId()
         val capturedRevision=revision;val version=parent
         view.customSelectionActionModeCallback=object:ActionMode.Callback{
             override fun onCreateActionMode(mode:ActionMode,menu:Menu):Boolean{
                 if(editable()&&capturedRevision==revision&&version==parent){
                     menu.add(Menu.NONE,editId,Menu.NONE,tr("Изменить","Edit"))
+                    menu.add(Menu.NONE,boldId,Menu.NONE,tr("Полужирный","Bold"))
+                    menu.add(Menu.NONE,headingId,Menu.NONE,tr("Заголовок","Heading"))
                     menu.add(Menu.NONE,aiId,Menu.NONE,"AI")
                     if(!dirty&&notesAvailable)menu.add(Menu.NONE,noteId,Menu.NONE,tr("Заметка","Note"))
                 };return true
@@ -548,7 +658,7 @@ class DocumentEditorActivity:Activity(){
             override fun onPrepareActionMode(mode:ActionMode,menu:Menu)=false
             override fun onDestroyActionMode(mode:ActionMode){}
             override fun onActionItemClicked(mode:ActionMode,item:MenuItem):Boolean{
-                if(item.itemId !in listOf(editId,aiId,noteId))return false
+                if(item.itemId !in listOf(editId,aiId,noteId,boldId,headingId))return false
                 if(!editable()||capturedRevision!=revision||version!=parent)return true
                 val lo=minOf(view.selectionStart,view.selectionEnd);val hi=maxOf(view.selectionStart,view.selectionEnd)
                 if(lo<0||hi>view.text.length||hi<=lo)return true
@@ -562,6 +672,8 @@ class DocumentEditorActivity:Activity(){
                         }.show();return true
                 }
                 when(item.itemId){
+                    boldId->formatRange(false,range)
+                    headingId->formatRange(true,range)
                     editId->editFragment(range)
                     aiId->{editor.setSelection(range.start,range.end);requestEdit()}
                     noteId->addNote(range)

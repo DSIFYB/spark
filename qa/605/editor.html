@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Monolith · Макет редактора</title>
+<style>
+@font-face{font-family:Golos;src:url(../../app/src/main/assets/fonts/golos.ttf);font-weight:400 900}
+*{box-sizing:border-box}
+body{margin:0;background:#dfe3eb;display:grid;place-items:center;min-height:100dvh;font:460 15px Golos,sans-serif}
+main{--bg:#f7f7f5;--ink:#15161b;--soft:#edeef1;--accent:#3454bd;--muted:#555b67;--rim:white;--selection:#cddcff;width:min(100%,411px);height:min(844px,100dvh);background:var(--bg);color:var(--ink);display:flex;flex-direction:column;gap:8px;padding:12px}
+main.dark{--bg:#101114;--ink:#f5f5f7;--soft:#23262e;--accent:#a4bbff;--muted:#b5b9c4;--rim:#ffffff25;--selection:#37528b}
+@media(min-width:450px){main{border-radius:26px;height:min(844px,94dvh)}}
+header,nav,footer{display:flex;align-items:center;gap:4px}
+b{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:18px}
+button,input{font:620 14px Golos;color:inherit;background:transparent;border:none;border-radius:15px;min-width:44px;min-height:48px;cursor:pointer}
+button:hover{background:var(--soft);color:var(--accent)}
+header button,nav button{font-size:21px}
+nav{border:1px solid var(--rim);border-radius:20px;background:linear-gradient(145deg,var(--rim),transparent 40%,color-mix(in srgb,var(--accent) 10%,transparent)) var(--soft)}
+output{text-align:center;flex:1;font-size:14px}
+article{white-space:pre-wrap;overflow:auto;line-height:1.55;flex:1;border-radius:12px;background:var(--soft);padding:16px}
+mark{color:inherit;background:var(--selection);border-radius:3px}
+small{color:var(--muted)}
+footer button{flex:1}
+.primary{color:var(--bg);background:var(--ink)}
+dialog{background:var(--bg);color:var(--ink);max-width:90%;border:0;border-radius:20px;padding:20px}
+dialog::backdrop{background:#0007}
+input{display:block;width:100%;background:var(--soft);padding:10px;margin:12px 0;cursor:text}
+dialog button{padding:0 12px}
+
+nav button,.tools button{flex:1}
+nav button{font-size:14px}
+.active{background:var(--bg);border-radius:16px}
+.tools{display:flex;gap:4px}
+.tools button{font-size:19px}
+button:disabled{opacity:.42}
+article{white-space:normal;background:var(--rim);padding:22px 18px;font-family:Georgia,serif;font-size:17px}
+.dark article{background:#1b1d22}
+h2{font:740 21px Golos;letter-spacing:-.03em}
+p{margin:12px 0}
+table{width:100%;border-collapse:collapse;font:460 13px Golos;margin:14px 0;table-layout:fixed}
+td,th{border:1px solid var(--muted);padding:9px 6px;text-align:left;overflow-wrap:anywhere}
+th{background:var(--soft)}
+dialog{max-height:85dvh;overflow:auto;width:375px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:12px 0}
+.grid input{margin:0;min-width:0}
+#find{display:none}
+</style>
+<main>
+<header><button id="theme" aria-label="Сменить тему">◐</button><b>Испытания.docx</b><button id="find" aria-label="Поиск"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15L22 22"/></svg></button><span>v1</span></header>
+<nav><button class="active" id="doc">Документ</button><button id="source">Текст</button><button disabled>Aa</button></nav>
+<div class="tools"><button id="undo" aria-label="Отменить">↶</button><button id="redo" aria-label="Повторить">↷</button><button id="bold" aria-label="Полужирный"><b>B</b></button><button id="heading" aria-label="Заголовок">H</button><button id="table" aria-label="Вставить таблицу">⊞</button></div>
+<article></article>
+<small>Макет · B меняет выделенное слово, H — заголовок</small>
+<footer><button disabled>ИИ</button><button disabled>Сохранить</button><button disabled class="primary">Экспорт</button></footer>
+<dialog><b>Добавить таблицу</b><div class="grid"></div><button id="cancel">Отмена</button><button class="primary" id="add">Добавить</button></dialog>
+</main>
+<script>
+const $=q=>document.querySelector(q),area=$('article'),dialog=$('dialog')
+let historyList=[{bold:true,heading:true,tables:[['Материал','Нагрузка','Сталь','750 Н','Медь','420 Н']]}],pos=0,source=false
+function render(){
+ const state=historyList[pos]
+ $('#undo').disabled=pos===0;$('#redo').disabled=pos===historyList.length-1
+ $('#doc').classList.toggle('active',!source);$('#source').classList.toggle('active',source)
+ area.replaceChildren()
+ const title='Результаты испытаний'
+ if(source){
+  const marks=state.bold?'**':''
+  area.style.whiteSpace='pre-wrap'
+  area.textContent=(state.heading?'## ':'')+title+'\n\nОбразец '+marks+'выдержал'+marks+' испытание.\n\n'+state.tables.map(t=>'| '+t[0]+' | '+t[1]+' |\n| --- | --- |\n| '+t[2]+' | '+t[3]+' |\n| '+t[4]+' | '+t[5]+' |').join('\n\n')
+ }else{
+  area.style.whiteSpace='normal'
+  const h=document.createElement(state.heading?'h2':'p');h.textContent=title
+  const p=document.createElement('p'),mark=document.createElement('mark')
+  mark.textContent='выдержал';mark.style.fontWeight=state.bold?'bold':'normal'
+  p.append('Образец ',mark,' испытание.');area.append(h,p)
+  for(const cells of state.tables){
+   const table=document.createElement('table')
+   for(let i=0;i<6;i+=2){
+    const row=table.insertRow()
+    for(const text of cells.slice(i,i+2)){
+     const cell=document.createElement(i?'td':'th');cell.textContent=text;row.append(cell)
+    }
+   }
+   area.append(table)
+  }
+ }
+}
+function edit(patch){historyList.splice(pos+1);historyList.push({...historyList[pos],...patch});pos++;render()}
+$('#theme').onclick=()=>$('main').classList.toggle('dark')
+$('#undo').onclick=()=>{pos--;render()}
+$('#redo').onclick=()=>{pos++;render()}
+for(const key of ['bold','heading'])$('#'+key).onclick=()=>edit({[key]:!historyList[pos][key]})
+$('#doc').onclick=()=>{source=false;render()}
+$('#source').onclick=()=>{source=true;render()}
+for(const v of ['Проба','Масса','А','12 г','Б','14 г']){
+ const field=document.createElement('input');field.value=v;field.maxLength=128;$('.grid').append(field)
+}
+$('#table').onclick=()=>dialog.showModal()
+$('#cancel').onclick=()=>dialog.close()
+$('#add').onclick=()=>{
+ const cells=Array.from(document.querySelectorAll('input'),i=>i.value.trim())
+ if(!cells.every(Boolean))return
+ edit({tables:[...historyList[pos].tables,cells]});dialog.close();area.scrollTop=area.scrollHeight
+}
+render()
+</script></html>

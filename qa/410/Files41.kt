@@ -60,6 +60,34 @@ fun main(args:Array<String>){
             DocumentExportVerification.verify(file,ArtifactFormat.DOCX,DocumentExportPlan.parse(ArtifactFormat.DOCX,value,true))
         }
         export("Course",text)
+        fun FormatEdit.applyTo(raw:String)=raw.replaceRange(start,end,insert)
+        val plain="Результаты\nОбразец выдержал испытание."
+        val heading=DocumentFormatting.heading(plain,0,10).applyTo(plain)
+        check(DocumentFormatting.heading(heading,3,6).applyTo(heading)==plain)
+        val begin=heading.indexOf("выдержал")
+        val b=DocumentFormatting.bold(heading,begin,begin+8)
+        val bold=b.applyTo(heading)
+        check(DocumentFormatting.bold(bold,b.selectStart,b.selectEnd).applyTo(bold)==heading)
+        val data=listOf(listOf("Материал","Нагрузка"),listOf("Сталь | A","750 Н"),listOf("Медь","420 Н"))
+        val grid=DocumentFormatting.table(bold,data)
+        check(DocumentStructure.parse(grid.insert).blocks.single() is DocumentStructure.Block.Table)
+        val ready=grid.applyTo(bold)
+        for(format in listOf(ArtifactFormat.DOCX,ArtifactFormat.PDF)){
+            val header=if(format==ArtifactFormat.DOCX)wordHeader else style.header()
+            check(runCatching{DocumentFormatting.bold(header+ready,1,3)}.isFailure)
+            val blocks=DocumentExportPlan.parse(format,header+ready,true).blocks
+            check((blocks.first() as DocumentStructure.Block.Paragraph).style.startsWith("Heading"))
+            check((blocks[1] as DocumentStructure.Block.Paragraph).spans.any{it.bold&&it.text=="выдержал"})
+            val table=blocks.last() as DocumentStructure.Block.Table
+            check(table.rows.map{r->r.map{c->c.joinToString(""){it.text}}}==data)
+        }
+        check(runCatching{DocumentFormatting.table(plain,data+listOf(listOf("x")))}.isFailure)
+        check(runCatching{DocumentFormatting.bold("😀",0,1)}.isFailure)
+        check(runCatching{DocumentFormatting.heading("A\n[PAGE_BREAK]\nB",3,4)}.isFailure)
+        check(runCatching{DocumentFormatting.bold("x".repeat(200000),0,1)}.isFailure)
+        check(runCatching{DocumentFormatting.table("x".repeat(200000),data)}.isFailure)
+        export("Formatted",wordHeader+ready)
+        println("PASS heading and bold round trip, escaped table cells, limits, Unicode and protected metadata")
         export("Unnumbered",wordHeader.replace("]", " numbers=off]")+"# Страница\n\nТекст без номера")
         val src=EditableDocumentSource(DocumentOrigin(DocumentOriginKind.WORK,newLocalId(),newLocalId()),
             "Course.docx",ArtifactFormat.DOCX,text,chatArtifactDigest(text))

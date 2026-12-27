@@ -75,3 +75,16 @@ with sync_playwright() as pw:
             page.close()
             print('PASS',name,width)
     browser.close()
+
+with zipfile.ZipFile(out/'Formatted.docx') as z:
+    assert z.testzip() is None
+    doc=ET.fromstring(z.read('word/document.xml'))
+    assert any(e.get(w+'val','').startswith('Heading') for e in doc.iter(w+'pStyle'))
+    assert any(r.find('.//'+w+'b') is not None and 'выдержал' in ''.join(r.itertext()) for r in doc.iter(w+'r'))
+    assert len(list(doc.iter(w+'tbl')))==1 and len(list(doc.iter(w+'tr')))==3
+    assert len(list(doc.iter(w+'tc')))==6
+pdf=subprocess.check_output(['pdftotext','-layout',str(out/'Formatted.pdf'),'-']).decode()
+for token in ['Результаты','выдержал','Сталь','750','Медь','420']:
+    assert token in pdf,token
+assert '**' not in pdf and '##' not in pdf
+print('PASS exported heading, bold, 3x2 table and converted PDF text')
