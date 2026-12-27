@@ -23,8 +23,22 @@ internal object ProjectArchive {
                 zip.closeEntry()
             }
         }
+        val result=buffer.toByteArray()
+        verify(result,files)
         check(revision(workspace.list())==expected)
-        return buffer.toByteArray()
+        return result
+    }
+
+    fun verify(bytes:ByteArray,files:List<CodingWorkspace.FileInfo>){
+        java.util.zip.ZipInputStream(bytes.inputStream()).use{input->
+            for(file in files){
+                check(input.nextEntry?.name==file.path)
+                val data=ByteArray(file.sizeBytes)
+                java.io.DataInputStream(input).readFully(data)
+                check(input.read()==-1 && CodingWorkspace.sha256(data)==file.sha256)
+            }
+            check(input.nextEntry==null)
+        }
     }
 
     private val request=Regex("""(?iu)(?<![\p{L}\p{N}_])(?:собери(?:те)?|создай(?:те)?|сделай(?:те)?|предоставь(?:те)?|пришли|выдай|экспортируй|сгенериру(?:й|йте)|подготовь(?:те)?|сохрани(?:те)?|упакуй(?:те)?|запакуй(?:те)?|сформиру(?:й|йте)|отправь(?:те)?|build|create|deliver|export|provide|generate|make|save|send|assemble|package|prepare)\s+""")

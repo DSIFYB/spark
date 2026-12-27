@@ -221,7 +221,7 @@ internal class WorkController(private val host:Activity,private val attachConten
     private var draftParentId:String?=null
     private var exportTask:String?=null
     private var exportArtifact:String?=null
-    private data class CodingFileTarget(val taskId:String,val workId:String,val path:String,val sha256:String,val archive:Boolean=false,val offline:Boolean=false)
+    private data class CodingFileTarget(val taskId:String,val workId:String,val path:String,val sha256:String,val archive:Boolean=false,val offline:Boolean=false,val signedGame:Boolean=false)
     private var codingExport:CodingFileTarget?=null
     private var pendingCodingExport:Pair<CodingFileTarget,Uri>?=null
     private data class CodingImportTarget(val taskId:String,val workId:String)
@@ -304,7 +304,7 @@ internal class WorkController(private val host:Activity,private val attachConten
             val work=state.getString("coding_export_work")?.takeIf(::validLocalId)
             val path=state.getString("coding_export_path")?.takeIf{it.isNotBlank()&&it.length<=256}
             val digest=state.getString("coding_export_digest")?.takeIf{it.matches(Regex("[a-f0-9]{64}"))}
-            if(task!=null&&work!=null&&path!=null&&digest!=null)codingExport=CodingFileTarget(task,work,path,digest,state.getBoolean("coding_export_archive"),state.getBoolean("coding_export_offline"))
+            if(task!=null&&work!=null&&path!=null&&digest!=null)codingExport=CodingFileTarget(task,work,path,digest,state.getBoolean("coding_export_archive"),state.getBoolean("coding_export_offline"),state.getBoolean("coding_export_signed"))
             val importTask=state.getString("coding_import_task")?.takeIf(::validLocalId)
             val importWork=state.getString("coding_import_work")?.takeIf(::validLocalId)
             if(importTask!=null&&importWork!=null)codingImport=CodingImportTarget(importTask,importWork)
@@ -366,7 +366,7 @@ internal class WorkController(private val host:Activity,private val attachConten
         out.putString("work_document_import_draft",documentImportDraft)
         codingExport?.let{
             out.putString("coding_export_task",it.taskId);out.putString("coding_export_work",it.workId)
-            out.putBoolean("coding_export_offline",it.offline);out.putBoolean("coding_export_archive",it.archive);out.putString("coding_export_path",it.path);out.putString("coding_export_digest",it.sha256)
+            out.putBoolean("coding_export_signed",it.signedGame);out.putBoolean("coding_export_offline",it.offline);out.putBoolean("coding_export_archive",it.archive);out.putString("coding_export_path",it.path);out.putString("coding_export_digest",it.sha256)
         }
         codingImport?.let{out.putString("coding_import_task",it.taskId);out.putString("coding_import_work",it.workId)}
         selected?.let { out.putString("work_addition_draft",additionDrafts[it]) }
@@ -2557,11 +2557,19 @@ internal class WorkController(private val host:Activity,private val attachConten
                             val revision=ProjectArchive.revision(stored)
                             listing.addView(label("Monolith Code · "+revision.take(10),12f,colors.muted),ww())
                             if(stored.any{it.path=="index.html"}){
-                                listing.addView(codingAction(tr("Упаковать HTML в APK · эксперимент","Package HTML as APK · experimental"),
-                                    tr("Только локальные HTML, CSS и JS. Без подписи. Для установки нужна внешняя подпись. Один пакет для всех игр.",
-                                       "Local HTML, CSS and JS only. External signing required before installation. Shared package ID.")){
+                                listing.addView(codingAction(tr("Собрать APK из HTML · эксперимент","Build HTML APK · experimental"),
+                                    tr("Локальная игра без сетевых разрешений. Отдельный пакет для каждого проекта.",
+                                       "Offline game without network permissions. One package per project.")){
                                     panel.sheet.dismiss()
-                                    exportCodingFile(CodingFileTarget(task.id,task.conversationId,"Monolith-offline-unsigned.apk",revision,offline=true))
+                                    fun exportGame(sign:Boolean){
+                                        val name=if(sign)"Monolith-game.apk" else "Monolith-unsigned.apk"
+                                        exportCodingFile(CodingFileTarget(task.id,task.conversationId,name,revision,offline=true,signedGame=sign))
+                                    }
+                                    sheet(tr("Подпись игры","Game signing"),
+                                        tr("Для этого проекта будет создан ключ в Android Keystore. После удаления Monolith ключ пропадёт. Установку выполняешь отдельно. Подписывай только проверенный код.",
+                                           "A project key will be stored in Android Keystore. Uninstalling Monolith removes it. Installation is separate. Only sign code you trust."),
+                                        listOf(tr("Подписать на устройстве","Sign on device") to {exportGame(true)},
+                                            tr("Без подписи","Unsigned") to {exportGame(false)},tr("Отмена","Cancel") to {}))
                                 },ww())
                             }
                             listing.addView(codingAction(tr("Сохранить исходники в ZIP","Export sources as ZIP"),
@@ -2824,13 +2832,19 @@ internal class WorkController(private val host:Activity,private val attachConten
                 val workspace=checkedCodingWorkspace(target.taskId,target.workId)
                 val bytes=if(target.offline)OfflineApk.create(workspace,target.sha256){path->
                     host.assets.open(path).use{it.readBytes()}
+                }.let{unsigned->
+                    val apk=if(target.signedGame)GameKey.sign(workspace.offlineProjectId,unsigned) else unsigned
+                    check(ProjectArchive.revision(workspace.list())==target.sha256)
+                    apk
                 } else if(target.archive)ProjectArchive.create(workspace,target.sha256)
                     else workspace.readBytes(target.path).also{check(codingDigest(it)==target.sha256)}
                 ExportStaging.writeVerifiedBytes(bytes,openDestination={contentResolver.openOutputStream(uri,"wt")},
                     readDestination={contentResolver.openInputStream(uri)})
             }
             main{
-                toast(if(target.offline && saved.isSuccess)tr("APK сохранён без подписи. Установка пока недоступна.","Unsigned APK saved. Signing required.")
+                toast(if(target.offline && target.signedGame && saved.isSuccess)tr("APK подписан и сохранён. Запуск не проверен.","Signed APK saved. Launch untested.")
+                    else if(target.offline && target.signedGame)tr("Сборка, подпись или запись не подтверждены. Проверь ресурсы и ключ.","Build, signing or export not confirmed. Check resources and key.")
+                    else if(target.offline && saved.isSuccess)tr("APK сохранён без подписи. Установка пока недоступна.","Unsigned APK saved. Signing required.")
                     else if(target.offline)tr("APK не подтверждён. Проверь ресурсы и обнови список файлов.","APK unverified. Check resources and refresh files.")
                     else if(saved.isSuccess)tr("Копия сохранена","Copy saved")
                     else tr("Запись копии не подтверждена. Проверь выбранный файл.","Copy could not be verified. Check the selected file."))

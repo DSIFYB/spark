@@ -1,4 +1,8 @@
-# Monolith для Android · 4.3.0 (84), кандидат
+# Monolith для Android · 4.6.0 (87), кандидат
+
+[Сравнение документов, проверка ZIP и подпись HTML-игр](MONOLITH_460_RU.md)
+
+## Monolith для Android · 4.3.0 (84), кандидат
 
 [Изменения и проверка](MONOLITH_430_RU.md) · [План](ROADMAP_RU.md)
 

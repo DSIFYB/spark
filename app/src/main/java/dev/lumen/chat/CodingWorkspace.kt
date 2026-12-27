@@ -27,6 +27,7 @@ internal class CodingWorkspaceException(val code:String,message:String):IOExcept
  * Work conversation ID and the app's no-backup directory. No tool gets a host path,
  * arbitrary stream, shell, a storage URI, or access to a second conversation. */
 internal class CodingWorkspace(private val privateBase:File, private val conversationId:String) {
+    val offlineProjectId get()=sha256(("monolith.offline/"+conversationId).toByteArray()).take(16)
     data class FileInfo(val path:String,val sizeBytes:Int,val sha256:String)
     data class ReadResult(val file:FileInfo,val text:String,val startLine:Int,val endLine:Int,val totalLines:Int,val truncated:Boolean,
         val startColumn:Int=1,val nextStartLine:Int?=null,val nextStartColumn:Int?=null)

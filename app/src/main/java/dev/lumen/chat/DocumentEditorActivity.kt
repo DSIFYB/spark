@@ -651,6 +651,18 @@ class DocumentEditorActivity:Activity(){
             if(dirty)alert().setTitle(tr("Несохранённые изменения","Unsaved changes")).setMessage(tr("Открыть другую версию без сохранения текущей правки?","Open another version without saving current changes?"))
                 .setNegativeButton(tr("Отмена","Cancel"),null).setPositiveButton(tr("Открыть","Open")){_,_->clearDraft();selectVersion(next)}.show()
             else selectVersion(next)
+        }.setNeutralButton(tr("Сравнить","Compare")){_,_->
+            val src=source?:return@setNeutralButton
+            val draft=text()
+            alert().setTitle(tr("Сравнить текущий текст с…","Compare current text with…"))
+                .setItems(names.toTypedArray()){_,index->
+                    val base=h.sourceAt(src,index+1)?:return@setItems
+                    if(base==draft){toast(tr("Нет изменений","No changes"));return@setItems}
+                    val diff=SourceChange.between(base,draft)
+                    val summary=tr("Строка ","Line ")+diff.line+" · −"+diff.removed.length+" / +"+diff.added.length
+                    alert().setTitle("v"+(index+1)+" · "+summary)
+                        .setMessage(diff.preview()).setPositiveButton(tr("Закрыть","Close"),null).show()
+                }.setNegativeButton(tr("Отмена","Cancel"),null).show()
         }.setNegativeButton(tr("Закрыть","Close"),null).show()
     }
     private fun requestEdit(){

@@ -16,8 +16,21 @@ internal object OfflineApk {
         fun load(name:String,hash:String)=Base64.getMimeDecoder().decode(asset("monolith/$name.b64")).also{
             require(CodingWorkspace.sha256(it)==hash)
         }
+        val manifest=load("manifest","ee935b0fa1764aa3f390ebf8eafd9efc8d5468afe4e31a13804c98953530f9a1")
+        // The pinned AAPT2 template uses a UTF-16 string pool. Keep offsets intact.
+        fun replaceField(old:String,new:String){
+            require(old.length==new.length)
+            val token=old.toByteArray(Charsets.UTF_16LE)
+            val pos=(0..manifest.size-token.size step 2).single{at->
+                token.indices.all{manifest[at+it]==token[it]}
+            }
+            new.toByteArray(Charsets.UTF_16LE).copyInto(manifest,pos)
+        }
+        val id=workspace.offlineProjectId
+        replaceField("dev.monolith.offline.p0000000000000000","dev.monolith.offline.p$id")
+        replaceField("Monolith 000000","Monolith "+id.take(6))
         val entries=linkedMapOf(
-            "AndroidManifest.xml" to load("manifest","ab6f491fdf0ab80bcd80dd61b60886f7c469a23fb5fba999d5323672234ec3b4"),
+            "AndroidManifest.xml" to manifest,
             "classes.dex" to load("runtime","8da4b1e53af7702033b20d7ac5cf55a97dc867a052b14ea6bc50f823a4b4253d"),
             "assets/game.html" to result.html.toByteArray()
         )
