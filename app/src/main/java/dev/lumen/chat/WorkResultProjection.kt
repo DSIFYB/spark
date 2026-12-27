@@ -29,6 +29,10 @@ internal object WorkResultProjection {
     fun files(receipts:List<WorkCodingReceipt>):List<FileReceipt>{
         val results=linkedMapOf<String,FileReceipt>()
         for(receipt in receipts){
+            if(receipt.tool=="files_create"){
+                WorkCodingJournal.batchExact(receipt)?.forEach{m->results[m.path]=FileReceipt(m.path,m.afterSizeBytes,m.afterSha256)}
+                continue
+            }
             if(receipt.tool !in setOf("file_write","file_patch"))continue
             val data=successData(receipt)?:continue
             val path=(data.opt("path") as? String)?.takeIf{it.length in 1..CodingWorkspace.MAX_PATH_CHARS&&

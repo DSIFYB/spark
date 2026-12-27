@@ -78,7 +78,7 @@ internal object WorkCodingPolicy {
         }
         val script=if(action is CodingToolProtocol.Call.Terminal)CodingTerminal.scriptPath(action.command)else null
         return when{
-            blockCreate&&action is CodingToolProtocol.Call.Write&&action.expectedSha256==null->
+            blockCreate&&(action is CodingToolProtocol.Call.Write&&action.expectedSha256==null||action is CodingToolProtocol.Call.WriteBatch)->
                 "Файл не создан: в задании запрещено создавать файлы."
             blockEdit&&(action is CodingToolProtocol.Call.Patch||action is CodingToolProtocol.Call.Write&&action.expectedSha256!=null)->
                 "Файл не изменён: в задании запрещено менять файлы."
@@ -221,6 +221,19 @@ internal object WorkCodingPolicy {
             if(receipts.take(index).any{it.tool=="file_write"&&it.success==null&&it.fingerprint==intended})
                 reconciled[path]=sha
         }
+        // A broad project request need not list every filename in the
+        // natural-language parser. The actual reserved batch is also concrete
+        // evidence of pending deliverables. Do not mark the task complete
+        // after a partial/conflicting recovery or stale successful receipt,
+        // even when some files still exist.
+        if(need.create){
+            for((index,r) in receipts.withIndex()){
+                if(r.batch.isEmpty())continue
+                val proven=WorkResultProjection.files(receipts.drop(index)).associate{it.path to it.sha256}
+                if(r.batch.any{m->!current(m.path,proven[m.path])||m.path !in proven})
+                    return "Не все текущие версии файлов группы подтверждены. Проверь оставшиеся файлы; повторной записи нет."
+            }
+        }
         if(need.create){
             val verifiedPaths=(reconciled+mutationProof).filter{(path,digest)->current(path,digest)}.keys
             if(if(need.names.isEmpty())verifiedPaths.isEmpty() else !need.names.all{it in verifiedPaths})
@@ -230,7 +243,7 @@ internal object WorkCodingPolicy {
             val records=allRecords
             val latestWrite=mutableMapOf<String,Int>()
             for((index,receipt) in records.withIndex()){
-                WorkResultProjection.files(listOf(receipt)).singleOrNull()?.let{latestWrite[it.path]=index}
+                WorkResultProjection.files(listOf(receipt)).forEach{latestWrite[it.path]=index}
             }
             val runReceipts=after(need.runAfterAddendum).map{it.attempt}.toSet()
             val provenRuns=linkedSetOf<String>()
@@ -250,8 +263,8 @@ internal object WorkCodingPolicy {
                 // the particular bytes executed. Do not silently run it again.
                 if(!current(path,executedRevision))continue
                 // A later unknown mutation does not prove which revision survived.
-                if(records.drop(index+1).any{it.success==null&&it.tool in setOf("file_write","file_patch")&&
-                    (it.mutation==null||it.mutation.path==path)})continue
+                if(records.drop(index+1).any{it.success==null&&it.tool in setOf("file_write","file_patch","files_create")&&
+                    (if(it.batch.isNotEmpty())it.batch.any{m->m.path==path} else it.mutation==null||it.mutation.path==path)})continue
                 provenRuns.add(path)
             }
             if(if(need.runTargets.isEmpty())provenRuns.isEmpty() else !provenRuns.containsAll(need.runTargets))

@@ -80,7 +80,7 @@ internal fun validTeamAssignment(value:String):Boolean=validPlannedWorkHelperAss
 data class WorkQuestion(val question:String,val options:List<String>,val afterAddenda:Int,val id:String=newLocalId())
 data class WorkCodingReceipt(val attempt:Int,val tool:String,val summary:String,val fingerprint:String,
     val result:String?=null,val success:Boolean?=null,
-    val mutation:WorkMutationIntent?=null,val afterAddenda:Int?=null,val readTarget:String?=null)
+    val mutation:WorkMutationIntent?=null,val afterAddenda:Int?=null,val readTarget:String?=null,val batch:List<WorkMutationIntent> = emptyList())
 
 private val workQuestionLink=Regex("""(?iu)(?:https?://|www\.|mailto:|file:|content:|javascript:|data:)""")
 private val workQuestionSecret=Regex("""(?iu)(?:\b(?:password|passphrase|otp|bearer)\b|api[ _-]?(?:key|ключ)|парол\p{L}*|(?:access|private|seed)[ _-]?(?:token|key|phrase)|токен\p{L}*\s+доступа|секретн\p{L}*\s+ключ|код\s+(?:из\s+смс|подтверждени\p{L}*)|verification\s+code|номер\s+карт|card\s+number)""")
@@ -106,7 +106,7 @@ internal fun workLegacyContinuationRejected(task:WorkTask)=task.continuationForm
         task.error?.startsWith(LEGACY_WORK_CONTINUATION_REJECTED)==true
 internal fun workCanHaveSuccessor(task:WorkTask)=task.status==WorkStatus.COMPLETE||workExhaustedCodingTask(task)||workLegacyContinuationRejected(task)
 
-internal val workCodingTools=setOf("files_list","file_read","file_write","file_patch","terminal","web_search","web_read")
+internal val workCodingTools=setOf("files_list","file_read","file_write","files_create","file_patch","terminal","web_search","web_read")
 
 data class WorkTask(
     val id: String = newLocalId(), val title: String, val prompt: String,
@@ -1122,6 +1122,7 @@ class WorkspaceRepository(context: Context) {
                 (r.result==null||r.result.length in 2..16_000&&runCatching{JSONObject(r.result)}.isSuccess))
             require(r.afterAddenda==null||r.afterAddenda in 0..task.addenda.size)
             require(r.mutation==null||WorkCodingJournal.valid(r.mutation,r.tool))
+            require(WorkCodingJournal.validBatch(r))
             require(r.readTarget==null||r.tool=="file_read"&&CodingWorkspace.validRelativePath(r.readTarget))
         }
         task.helperMemo?.let { memo ->
@@ -1283,6 +1284,7 @@ class WorkspaceRepository(context: Context) {
             .put("result",r.result?:JSONObject.NULL).put("success",r.success?:JSONObject.NULL)
             .put("afterAddenda",r.afterAddenda?:JSONObject.NULL)
             .put("readTarget",r.readTarget?:JSONObject.NULL)
+            .also{row->if(r.batch.isNotEmpty())row.put("batch",JSONArray(r.batch.map{m->JSONObject().put("path",m.path).put("afterSha256",m.afterSha256).put("afterSizeBytes",m.afterSizeBytes)}))}
             .put("mutation",r.mutation?.let{m->JSONObject().put("path",m.path).put("beforeSha256",m.beforeSha256?:JSONObject.NULL)
                 .put("afterSha256",m.afterSha256).put("afterSizeBytes",m.afterSizeBytes)}?:JSONObject.NULL)}))
         .put("clarification",task.clarification?.let{q->JSONObject().put("id",q.id).put("question",q.question)
@@ -1412,7 +1414,11 @@ class WorkspaceRepository(context: Context) {
                         m.getString("afterSha256"),m.getInt("afterSizeBytes"))
                 },if(r.isNull("afterAddenda"))null else
                     (r.opt("afterAddenda") as? Number)?.toString()?.toIntOrNull()?:error("Некорректный номер уточнения"),
-                if(r.isNull("readTarget"))null else r.opt("readTarget") as? String?:error("Некорректный путь чтения"))
+                if(r.isNull("readTarget"))null else r.opt("readTarget") as? String?:error("Некорректный путь чтения"),
+                if(!r.has("batch"))emptyList() else objects(r.getJSONArray("batch"),4).map{m->
+                    require(m.keys().asSequence().toSet()==setOf("path","afterSha256","afterSizeBytes"))
+                    WorkMutationIntent(m.getString("path"),null,m.getString("afterSha256"),m.getInt("afterSizeBytes"))
+                })
         },
         clarification=o.optJSONObject("clarification")?.let{q->
             val options=q.getJSONArray("options")

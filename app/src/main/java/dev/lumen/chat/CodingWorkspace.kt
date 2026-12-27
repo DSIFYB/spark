@@ -149,6 +149,46 @@ internal class CodingWorkspace(private val privateBase:File, private val convers
         if(intent.beforeSha256==intent.afterSha256)fail("unchanged","The file is already identical; no new write was made.")
         intent
     }
+    /** Create-only bundle. Validate the entire bounded plan under the same
+     * workspace lock before creating folders or moving any file. */
+    private fun batchPlan(files:List<CodingToolProtocol.Call.Write>,check:()->Unit):List<PreparedMutation>{
+        val paths=files.map{it.path}
+        if(!validBatchPaths(paths)||files.any{it.expectedSha256!=null}||files.sumOf{it.content.length}>36_000)
+            fail("invalid_batch","Use 2–4 distinct new files, up to 36000 total characters.")
+        val prepared=files.map{check();prepareWrite(it.path,it.content,null,check)}
+        val existing=scope(false)
+        val stock=existing?.let{inventory(it,check)}?:Inventory(emptyList(),0,0)
+        val growth=prepared.sumOf{it.bytes.size}
+        if(stock.files.size+files.size>MAX_FILES||stock.size+growth>MAX_WORKSPACE_BYTES)
+            fail("workspace_quota","Bundle exceeds workspace quota.")
+        val needed=linkedSetOf<String>()
+        for(m in prepared)for(i in 1 until m.parts.size){
+            val parent=m.parts.take(i)
+            if(existing==null||missingDirectories(existing,parent)>0)needed.add(parent.joinToString("/"))
+        }
+        if(stock.dirs+needed.size>MAX_DIRS)fail("workspace_quota","Bundle exceeds folder quota.")
+        globalBudget(growth,existing==null,check)
+        return prepared
+    }
+    fun prepareBatch(files:List<CodingToolProtocol.Call.Write>,check:()->Unit={}):List<WorkMutationIntent> = safely {
+        batchPlan(files,check).mapIndexed{i,m->m.intent(files[i].path)}
+    }
+    fun createBatch(files:List<CodingToolProtocol.Call.Write>,check:()->Unit={}):List<FileInfo> = safely {
+        val plan=batchPlan(files,check)
+        val done=ArrayList<FileInfo>()
+        for((i,m) in plan.withIndex()){
+            check()
+            try{done+=commit(files[i].path,m.parts,m.bytes,null,scope(false),check,exclusiveCreate=true)}
+            catch(e:java.util.concurrent.CancellationException){throw e}
+            catch(e:Exception){
+                // Even if an I/O failure followed the last move, do NOT mark
+                // the reservation failed or replay. Explicit recovery observes
+                // every expected target independently.
+                throw IllegalStateException("File bundle interrupted; inspect the saved journal.",e)
+            }
+        }
+        done
+    }
     fun preparePatchIntent(path:String,oldText:String,newText:String,expectedSha256:String,check:()->Unit={}):WorkMutationIntent=safely{
         preparePatch(path,oldText,newText,expectedSha256,check).intent(path)
     }
@@ -186,7 +226,7 @@ internal class CodingWorkspace(private val privateBase:File, private val convers
         remove(scope);!exists(scope)
     }
 
-    private fun commit(path:String,parts:List<String>,bytes:ByteArray,old:ByteArray?,existingScope:Path?,check:()->Unit):FileInfo {
+    private fun commit(path:String,parts:List<String>,bytes:ByteArray,old:ByteArray?,existingScope:Path?,check:()->Unit,exclusiveCreate:Boolean=false):FileInfo {
         val stock=existingScope?.let{inventory(it,check)}?:Inventory(emptyList(),0,0)
         if((old==null&&stock.files.size>=MAX_FILES)||stock.size-(old?.size?:0)+bytes.size>MAX_WORKSPACE_BYTES)
             fail("workspace_quota","This Work workspace reached its file or storage limit.")
@@ -198,7 +238,7 @@ internal class CodingWorkspace(private val privateBase:File, private val convers
         val scope=scope(true)?:fail("storage","Cannot open the Work workspace.")
         purgeStages(scope)
         val target=filePath(scope,parts,true,allowMissing=true)
-        val stage=scope.resolve(STAGE_PREFIX+UUID.randomUUID().toString())
+        val stage=scope.resolve((if(exclusiveCreate)BATCH_STAGE_PREFIX else STAGE_PREFIX)+UUID.randomUUID().toString())
         try{
             Files.newByteChannel(stage,setOf<OpenOption>(StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS)).use{
                 val data=ByteBuffer.wrap(bytes);while(data.hasRemaining()){check();it.write(data)}
@@ -213,8 +253,22 @@ internal class CodingWorkspace(private val privateBase:File, private val convers
             requireVersion(current,old?.let{sha256(it)})
             if(target!=currentPath)fail("unsafe_path","The destination changed during the operation.")
             check()
-            try{Files.move(stage,target,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING)}
-            catch(_:AtomicMoveNotSupportedException){fail("storage","This storage does not support a safe atomic file update.")}
+            if(exclusiveCreate){
+                // Atomic exclusive directory-entry publication of fully written
+                // bytes. Unlike ATOMIC_MOVE, createLink cannot replace a target
+                // that appeared after requireVersion. No overwrite fallback.
+                check(old==null)
+                try{Files.createLink(target,stage)}
+                catch(_:java.nio.file.FileAlreadyExistsException){fail("exists","The new file already exists; it was not overwritten.")}
+                catch(_:UnsupportedOperationException){fail("storage","Storage does not support safe exclusive file creation.")}
+                // On death between link/unlink, only the reserved hidden
+                // stage alias remains. Scoped housekeeping removes it before
+                // normal inventory/inspection, never removes the target.
+                Files.delete(stage)
+            }else{
+                try{Files.move(stage,target,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING)}
+                catch(_:AtomicMoveNotSupportedException){fail("storage","This storage does not support a safe atomic file update.")}
+            }
             return fileInfo(path,bytes)
         }finally{runCatching{Files.deleteIfExists(stage)}}
     }
@@ -232,7 +286,7 @@ internal class CodingWorkspace(private val privateBase:File, private val convers
         directory(base)
         return childDirectory(base,NAMESPACE,create)
     }
-    private fun scope(create:Boolean):Path?=namespace(create)?.let{childDirectory(it,conversationId,create)}
+    private fun scope(create:Boolean):Path?=namespace(create)?.let{childDirectory(it,conversationId,create)}?.also(::purgeBatchStages)
     private fun childDirectory(parent:Path,name:String,create:Boolean):Path?{
         directory(parent)
         val child=parent.resolve(name)
@@ -267,6 +321,7 @@ internal class CodingWorkspace(private val privateBase:File, private val convers
     }
 
     private fun inventory(scope:Path,check:()->Unit):Inventory{
+        purgeBatchStages(scope)
         val files=ArrayList<Pair<String,Path>>();var dirs=0;var total=0L;var stages=0
         fun visit(dir:Path,depth:Int){
             directory(dir)
@@ -303,6 +358,23 @@ internal class CodingWorkspace(private val privateBase:File, private val convers
             if(total+growth>MAX_ALL_BYTES)fail("workspace_quota","Work coding storage is full. Remove an unused Work conversation first.")
         }}
         if(newScope&&groups>=MAX_WORKSPACES)fail("workspace_quota","Too many Work workspaces. Remove an unused Work conversation first.")
+    }
+    /** Only app-reserved batch-stage names in the private workspace root.
+     * Their inode may have two links after a stopped publication. Unlink the
+     * staging name itself without reading its contents or following a link;
+     * preserve every actual project path. Old stage/unknown entry handling
+     * and hard-link rejection for visible project names remain unchanged.
+     * All callers hold LOCK so no live stage of our process can be removed. */
+    private fun purgeBatchStages(scope:Path){
+        directory(scope)
+        Files.newDirectoryStream(scope).use{files->for(f in files){
+            val name=f.fileName.toString()
+            if(!name.startsWith(BATCH_STAGE_PREFIX)||!validLocalId(name.removePrefix(BATCH_STAGE_PREFIX)))continue
+            val a=attributes(f)
+            if(!a.isRegularFile||a.isSymbolicLink||a.size() !in 0L..MAX_FILE_BYTES.toLong())
+                fail("unsafe_path","Invalid private staging entry.")
+            Files.deleteIfExists(f)
+        }}
     }
     private fun purgeStages(scope:Path){
         Files.newDirectoryStream(scope).use{files->for(f in files){if(isStage(f.fileName.toString())){regular(f);Files.deleteIfExists(f)}}}
@@ -358,6 +430,9 @@ internal class CodingWorkspace(private val privateBase:File, private val convers
     }
 
     companion object {
+        internal fun validBatchPaths(paths:List<String>):Boolean =
+            paths.size in 2..4&&paths.all(::validRelativePath)&&paths.distinct().size==paths.size&&
+                paths.none{path->paths.any{other->other!=path&&other.startsWith("$path/")}}
         internal fun validRelativePath(path:String):Boolean=runCatching{checkedPath(path)}.isSuccess
         private fun checkedPath(path:String):List<String>{
             if(path.length !in 1..MAX_PATH_CHARS||path!=Normalizer.normalize(path,Normalizer.Form.NFC)||path.contains('\\'))
@@ -392,6 +467,7 @@ internal class CodingWorkspace(private val privateBase:File, private val convers
         private const val MAX_ALL_BYTES=24L*1024*1024
         private const val NAMESPACE="spark_coding_v1"
         private const val STAGE_PREFIX=".spark-stage-"
+        private const val BATCH_STAGE_PREFIX=".spark-batch-stage-"
         private val LOCK=Any()
         private val SHA=Regex("[0-9a-f]{64}")
         private val PATH_PART=Regex("[\\p{L}\\p{M}\\p{N}._ -]+")

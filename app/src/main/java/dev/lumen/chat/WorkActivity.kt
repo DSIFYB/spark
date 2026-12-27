@@ -1414,7 +1414,7 @@ internal class WorkController(private val host:Activity,private val attachConten
         val epoch=detailResultEpoch
         val expectedFiles=if(task.codingMode)WorkResultProjection.files(task.codingReceipts) else emptyList()
         if(task.artifacts.isEmpty()&&expectedFiles.isEmpty()){
-            if(task.codingMode&&task.codingReceipts.any{it.tool in setOf("file_write","file_patch")})
+            if(task.codingMode&&task.codingReceipts.any{it.tool in setOf("file_write","file_patch","files_create")})
                 body.addView(label(tr("Нет подтверждённых новых файлов","No verified new files"),12f,colors.muted),ww())
             return
         }
@@ -1776,6 +1776,7 @@ internal class WorkController(private val host:Activity,private val attachConten
         "files_list"->tr("Список файлов","File list")
         "file_read"->tr("Чтение файла","Read file")
         "file_write"->tr("Запись файла","Write file")
+        "files_create"->tr("Запись группы файлов","Write file bundle")
         "file_patch"->tr("Правка файла","Edit file")
         "terminal"->tr("Терминал","Terminal")
         "web_search"->tr("Поиск в интернете","Web search")
