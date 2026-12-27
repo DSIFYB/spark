@@ -198,8 +198,8 @@ internal object QuickReasoningPolicy {
  * The native SeekBar retains its touch, DPAD and accessibility range actions;
  * tick centers coincide with the native seek positions. */
 internal object ReasoningStepGeometry {
-    const val TRACK_DP=6
-    const val SELECTED_DP=24
+    const val TRACK_DP=8
+    const val SELECTED_DP=26
     const val TOUCH_DP=52
     data class Axis(val centers:List<Float>,val cell:Float,val gap:Float,val inset:Int)
     fun axis(width:Int,density:Float,steps:Int):Axis{
@@ -249,12 +249,18 @@ internal class ReasoningStepBar(context:android.content.Context,private val acce
         if(paddingLeft!=axis.inset||paddingRight!=axis.inset)setPadding(axis.inset,0,axis.inset,0)
         super.onSizeChanged(w,h,oldw,oldh)
     }
+    private var cachedAxis:ReasoningStepGeometry.Axis?=null
+    private var axisWidth=-1
+    private var axisMax=-1
     private var ramp:android.graphics.LinearGradient?=null
     private var rampWidth=-1
     private var rampInset=-1
 
     override fun onDraw(canvas:Canvas){
-        val axis=ReasoningStepGeometry.axis(width,density,max+1)
+        val axis=cachedAxis?.takeIf{axisWidth==width&&axisMax==max}
+            ?:ReasoningStepGeometry.axis(width,density,max+1).also{
+                cachedAxis=it;axisWidth=width;axisMax=max
+            }
         if(axis.centers.isEmpty()||height<=0)return
         val cy=height*.5f
         val start=axis.centers.first()
@@ -267,7 +273,7 @@ internal class ReasoningStepBar(context:android.content.Context,private val acce
             rampWidth=width
             rampInset=axis.inset
             ramp=android.graphics.LinearGradient(start,cy,end,cy,
-                SettingsChrome.mix(accent,surface,.32f),accent,android.graphics.Shader.TileMode.CLAMP)
+                SettingsChrome.mix(accent,surface,.44f),accent,android.graphics.Shader.TileMode.CLAMP)
         }
         stroke.color=SettingsChrome.mix(surface,inactive,.28f)
         canvas.drawRoundRect(start-half,cy-half,end+half,cy+half,half,half,stroke)
@@ -278,7 +284,10 @@ internal class ReasoningStepBar(context:android.content.Context,private val acce
         }
         axis.centers.forEachIndexed{index,center->
             stroke.color=if(manualSelected&&index<progress)surface else inactive
-            canvas.drawCircle(center,cy,half*.74f,stroke)
+            if(index!=progress||!manualSelected){
+                val tick=minOf(density,half*.48f)
+                canvas.drawRoundRect(center-tick,cy-half*.62f,center+tick,cy+half*.62f,tick,tick,stroke)
+            }
         }
         // Auto has no ordinal position. Draw the thumb only for a real level.
         if(!manualSelected)return
@@ -287,9 +296,13 @@ internal class ReasoningStepBar(context:android.content.Context,private val acce
         stroke.color=accent
         canvas.drawCircle(x,cy,radius,stroke)
         stroke.color=surface
-        canvas.drawCircle(x,cy,radius*.68f,stroke)
+        canvas.drawCircle(x,cy,radius*.78f,stroke)
         stroke.color=accent
-        canvas.drawCircle(x,cy,radius*.33f,stroke)
+        val grip=radius*.22f
+        for(i in -1..1){
+            val at=x+i*grip
+            canvas.drawRoundRect(at-grip*.22f,cy-grip*1.35f,at+grip*.22f,cy+grip*1.35f,grip,grip,stroke)
+        }
     }
 }
 
@@ -780,7 +793,7 @@ internal object SparkSettingsControls {
         fun caption(choice:ReasoningChoice)=SparkLocale.reasoningLabel(activity,choice.id,QuickReasoningPolicy.shortLabel(choice))+(if(choice.source==ReasoningSource.EXPERIMENTAL)SparkLocale.t(activity," · тест"," · test") else "")
         if(ordered.isNotEmpty()){
             val original=ordered.indexOfFirst{it.id==selected}.coerceAtLeast(0)
-            val chosenLabel=s.text("",15f,s.accent,s.bold).apply{setPadding(s.dp(6),0,s.dp(6),0)}
+            val chosenLabel=s.text("",22f,s.accent,SparkTypography.title(activity)).apply{setPadding(s.dp(6),0,s.dp(6),0)}
             s.root.addView(chosenLabel,s.ww())
             val bar=s.reasoningSlider(ordered.lastIndex,original,SparkLocale.t(activity,"Уровень рассуждений","Reasoning level"))
             var dragging=false
@@ -807,6 +820,7 @@ internal object SparkSettingsControls {
                 override fun onProgressChanged(view:SeekBar?,p:Int,fromUser:Boolean){
                     if(!fromUser||cancelled)return
                     val choice=QuickReasoningPolicy.at(ordered,p)?:return
+                    if(dragging)bar.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                     preview(choice)
                     if(!dragging)choose(choice)
                 }

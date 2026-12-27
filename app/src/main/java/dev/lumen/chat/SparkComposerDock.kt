@@ -156,6 +156,7 @@ internal class SparkComposerDock(
         private val p=SparkVisualStyle.palette(context,dark)
         private val strokeWidth=density.roundToInt().coerceAtLeast(1)
         private var focused=false
+        private val focusColor=SparkAccent.color(context,dark,p.highlight)
         private var edge=p.line
         private var focusMotion:ValueAnimator?=null
         init{
@@ -168,7 +169,7 @@ internal class SparkComposerDock(
             focused=value
             focusMotion?.cancel()
             focusMotion=null
-            val to=if(value)SettingsChrome.mix(p.line,p.highlight,.72f) else p.line
+            val to=if(value)SettingsChrome.mix(p.line,focusColor,.68f) else p.line
             if(edge==to)return
             if(!animate||!ValueAnimator.areAnimatorsEnabled()){
                 edge=to;setStroke(strokeWidth,to);return

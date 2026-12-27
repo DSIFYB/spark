@@ -2532,10 +2532,55 @@ internal class WorkController(private val host:Activity,private val attachConten
         panel.sheet.window?.setLayout(minOf(resources.displayMetrics.widthPixels-dp(18),dp(520)),-2)
     }
 
+    private fun newSourceFile(task:WorkTask){
+        val panel=codingDialog(tr("Новый файл","New file"))
+        val path=edit("",tr("Путь, например src/main.js","Path, e.g. src/main.js"),false,256){}.apply{
+            inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        val body=edit("",tr("Исходный текст","Source"),true,CodingWorkspace.MAX_FILE_BYTES){}.apply{
+            typeface=SparkTypography.mono(this@WorkController)
+            inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        panel.body.addView(path,ww());gap(panel.body,8);panel.body.addView(body,ww());gap(panel.body,8)
+        var saving=false
+        panel.body.addView(button(tr("Создать","Create"),true){
+            if(saving||WorkCoordinator.isActive())return@button
+            val filename=path.text.toString().trim()
+            val source=body.text.toString()
+            if(!CodingWorkspace.validRelativePath(filename)||source.toByteArray().size>CodingWorkspace.MAX_FILE_BYTES){
+                toast(tr("Проверь путь и размер файла (до 256 КиБ).","Check the path and size (up to 256 KiB)."));return@button
+            }
+            saving=true;body.isEnabled=false;path.isEnabled=false
+            disk.execute{
+                val lease=Any()
+                val created=runCatching{
+                    check(WorkExecutionLease.tryAcquireEditor(lease){true})
+                    try{checkedCodingWorkspace(task.id,task.conversationId).write(filename,source,expectedSha256=null)}
+                    finally{WorkExecutionLease.releaseEditor(lease)}
+                }
+                main{
+                    if(!panel.sheet.isShowing)return@main
+                    saving=false;body.isEnabled=true;path.isEnabled=true
+                    created.onSuccess{
+                        panel.sheet.dismiss()
+                        if(isVisible&&page=="detail"&&(selected==task.id||selectedWorkId==task.conversationId)){
+                            render();openCodingSource(task,it.path,it.sha256)
+                        }
+                    }.onFailure{
+                        toast(tr("Файл не создан. Проверь имя, доступность папки и лимит.","Could not create file. Check name, workspace and quota."))
+                    }
+                }
+            }
+        },ww())
+        showCodingPanel(panel)
+    }
     private fun openCodingWorkspace(task:WorkTask){
         val panel=codingDialog(tr("Рабочая папка","Workspace files"))
         panel.body.addView(codingAction(tr("Терминал","Terminal"),tr("Только файлы этого чата","Only files in this chat")){
             panel.sheet.dismiss();openCodingTerminal(task)
+        },ww())
+        if(!WorkCoordinator.isActive())panel.body.addView(codingAction(tr("Новый файл","New file"),tr("Создать в папке проекта","Create in the project folder")){
+            panel.sheet.dismiss();newSourceFile(task)
         },ww())
         if(!WorkCoordinator.isActive())panel.body.addView(codingAction(tr("Импортировать файл","Import a file"),
             tr("Текст UTF‑8, до 256 КБ","UTF-8 text, up to 256 KB")){

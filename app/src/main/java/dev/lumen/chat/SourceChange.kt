@@ -54,3 +54,44 @@ internal object DocumentFind {
         }
     }
 }
+
+/** Literal, single-line replacement. Keep style directives and page boundaries intact. */
+internal data class DocumentReplacement(val value:String,val count:Int){
+    companion object{
+        fun prepare(format:ArtifactFormat,raw:String,query:String,replacement:String):DocumentReplacement{
+            require(query.isNotBlank()&&query.length<=128&&replacement.length<=512)
+            require((query+replacement).none{it=='\n'||it=='\r'})
+            val limit=WorkDocumentText.MAX_DOCUMENT_CHARS
+            require(raw.length<=limit)
+            val layout=DocxLayoutDirective.decode(raw)
+            val result=StringBuilder(raw.length)
+            result.append(raw,0,layout.bodyOffset)
+            var count=0
+            var start=layout.bodyOffset
+            while(start<raw.length){
+                if(Thread.currentThread().isInterrupted)throw java.util.concurrent.CancellationException()
+                val end=raw.indexOf('\n',start).let{if(it<0)raw.length else it}
+                val line=raw.substring(start,end)
+                if(line.trim()==WorkDocumentText.PAGE_BREAK)result.append(line)
+                else{
+                    var offset=0
+                    while(offset<line.length){
+                        val hit=line.indexOf(query,offset,ignoreCase=true)
+                        if(hit<0)break
+                        result.append(line,offset,hit).append(replacement)
+                        require(result.length<=limit)
+                        count++;offset=hit+query.length
+                    }
+                    result.append(line,offset,line.length)
+                }
+                if(end<raw.length)result.append('\n')
+                start=end+1
+            }
+            val value=result.toString()
+            require(WorkDocumentText.validStored(format,value))
+            require(DocxLayoutDirective.decode(value).bodyOffset==layout.bodyOffset)
+            require(WorkDocumentText.sections(value).size==WorkDocumentText.sections(raw).size)
+            return DocumentReplacement(value,count)
+        }
+    }
+}

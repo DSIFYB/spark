@@ -15,7 +15,7 @@ internal object SparkTypography {
             runCatching {
                 if(weight==null) Typeface.createFromAsset(context.assets,path)
                 else Typeface.Builder(context.assets,path).setWeight(weight)
-                    .setFontVariationSettings("'wght' $weight").build()
+                    .setFontVariationSettings("'wght' $weight").build() ?: fallback
             }.getOrDefault(fallback)
         }
     }

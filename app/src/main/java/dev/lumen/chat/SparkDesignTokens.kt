@@ -11,25 +11,25 @@ internal object SparkDesignTokens {
         val ink:Int, val muted:Int, val accent:Int, val accentInk:Int
     ) {
         // accent/accentInk historically represent the primary action pair.
-        // The red-orange functional signal below is a separate semantic role.
+        // The blue accent below is a separate semantic role.
         val paper:Int get()=accentInk
         val mutedOnSoft:Int get()=muted
-        val isDark:Boolean get()=bg==0xFF141517.toInt()
-        val user:Int get()=if(isDark)0xFF322927.toInt() else 0xFFF5E9E2.toInt()
+        val isDark:Boolean get()=bg==0xFF101114.toInt()
+        val user:Int get()=if(isDark)0xFF252D43.toInt() else 0xFFE9EEFB.toInt()
         val press:Int get()=if(isDark)0xFF2D3034.toInt() else 0xFFE0E2E5.toInt()
         val subtle:Int get()=if(isDark)0xFFA0A5AB.toInt() else 0xFF64686D.toInt()
-        val selection:Int get()=if(isDark)0xFF493732.toInt() else 0xFFF5DBCD.toInt()
-        val highlight:Int get()=if(isDark)0xFFFF765E.toInt() else 0xFFB7361E.toInt()
-        val quietHighlight:Int get()=if(isDark)0xFF512D29.toInt() else 0xFFF6E5DF.toInt()
+        val selection:Int get()=if(isDark)0xFF303C61.toInt() else 0xFFDBE5FF.toInt()
+        val highlight:Int get()=if(isDark)0xFFA4BBFF.toInt() else 0xFF3454BD.toInt()
+        val quietHighlight:Int get()=if(isDark)0xFF222F51.toInt() else 0xFFE9EFFF.toInt()
     }
-    // Same exact Kimi-inspired neutral surfaces in both stored appearances.
+    // Monolith neutral surfaces shared across appearances.
     val dark = Palette(
-        0xFF141517.toInt(),0xFF1E2022.toInt(),0xFF212326.toInt(),0xFF303236.toInt(),
-        0xFFF3F4F6.toInt(),0xFFB3B7BD.toInt(),0xFFF1F2F3.toInt(),0xFF141517.toInt()
+        0xFF101114.toInt(),0xFF1A1C21.toInt(),0xFF23262E.toInt(),0xFF323640.toInt(),
+        0xFFF5F5F7.toInt(),0xFFB5B9C4.toInt(),0xFFF0F1F4.toInt(),0xFF101114.toInt()
     )
     val light = Palette(
-        0xFFF7F8F9.toInt(),0xFFFCFCFD.toInt(),0xFFECEEF0.toInt(),0xFFDFE1E4.toInt(),
-        0xFF131416.toInt(),0xFF53575C.toInt(),0xFF18191B.toInt(),0xFFF9FAFB.toInt()
+        0xFFF7F7F5.toInt(),0xFFFFFFFF.toInt(),0xFFEDEEF1.toInt(),0xFFE0E1E5.toInt(),
+        0xFF15161B.toInt(),0xFF555B67.toInt(),0xFF191A21.toInt(),0xFFFAFAFC.toInt()
     )
     fun palette(darkMode:Boolean):Palette=if(darkMode)dark else light
 
@@ -41,7 +41,7 @@ internal object SparkDesignTokens {
     fun contrastInk(fill:Int):Int {
         fun channel(value:Int):Double { val x=value/255.0;return if(x<=0.04045)x/12.92 else Math.pow((x+0.055)/1.055,2.4) }
         val lum=0.2126*channel((fill ushr 16) and 255)+0.7152*channel((fill ushr 8) and 255)+0.0722*channel(fill and 255)
-        return if(lum>0.179)0xFF141517.toInt() else 0xFFF9FAFB.toInt()
+        return if(lum>0.179)0xFF101114.toInt() else 0xFFFAFAFC.toInt()
     }
 
     object Type {
@@ -53,11 +53,11 @@ internal object SparkDesignTokens {
         const val READING_FONT="fonts/source-serif.ttf"
         const val REGULAR=460
         const val MEDIUM=620
-        const val CONTROL_WEIGHT=610
+        const val CONTROL_WEIGHT=640
         const val PROGRESS_WEIGHT=640
-        const val TITLE_WEIGHT=700
+        const val TITLE_WEIGHT=740
         const val ANSWER_HEADING_WEIGHT=700
-        const val HEADING=760
+        const val HEADING=790
         const val SIGNAL_HEADING=800
         const val BODY_SP=16f
         const val LABEL_SP=14f

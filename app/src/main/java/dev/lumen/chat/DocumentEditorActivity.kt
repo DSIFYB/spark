@@ -652,6 +652,52 @@ class DocumentEditorActivity:Activity(){
     private var lastQuery=""
     private var searchTicket=0
     private var searchJob:java.util.concurrent.Future<*>?=null
+    private fun replaceInDraft(query:String){
+        if(!editable()||proposal!=null||query.isBlank()){
+            toast(tr("Введи текст для поиска и заверши текущую правку.","Enter a query and finish the current edit."))
+            return
+        }
+        val src=source?:return
+        val raw=text()
+        val stamp=revision
+        val version=parent
+        val field=EditText(this).apply{
+            setSingleLine(true);filters=arrayOf(InputFilter.LengthFilter(512))
+            hint=tr("Оставь пустым для удаления","Leave empty to remove")
+        }
+        fun current()=editable()&&proposal==null&&source===src&&stamp==revision&&version==parent&&text()==raw
+        alert().setTitle(tr("Заменить все совпадения","Replace all"))
+            .setMessage(tr("Без учёта регистра. Найти «$query»","Ignoring case. Find “$query”"))
+            .setView(field)
+            .setNegativeButton(tr("Отмена","Cancel"),null)
+            .setPositiveButton(tr("Сравнить","Review")){_,_->
+                if(!current())return@setPositiveButton
+                val replacement=field.text.toString()
+                val ticket=++searchTicket
+                searchJob?.cancel(true)
+                searchJob=worker.submit{
+                    val attempt=runCatching{DocumentReplacement.prepare(src.format,raw,query,replacement)}
+                    main{
+                        if(ticket!=searchTicket||!current())return@main
+                        val plan=attempt.getOrNull()
+                        if(plan==null){toast(tr("Проверь размер и структуру документа.","Check document size and structure."));return@main}
+                        if(plan.value==raw){toast(tr("Нет изменений","No changes"));return@main}
+                        val diff=SourceChange.between(raw,plan.value)
+                        alert().setTitle(tr("Совпадений — ","Matches · ")+plan.count)
+                            .setMessage(diff.preview())
+                            .setNegativeButton(tr("Отмена","Cancel"),null)
+                            .setPositiveButton(tr("В черновик","Apply to draft")){_,_->
+                                if(ticket==searchTicket&&current()){
+                                    switchMode(false)
+                                    editor.text.replace(0,raw.length,plan.value)
+                                    lastQuery=query
+                                }
+                            }.show()
+                    }
+                }
+            }.show()
+    }
+
     private fun findText(){
         if(!editable())return
         val field=EditText(this).apply{
@@ -661,6 +707,7 @@ class DocumentEditorActivity:Activity(){
         }
         alert().setTitle(tr("Поиск по тексту","Find in text")).setView(field)
             .setNegativeButton(tr("Отмена","Cancel"),null)
+            .setNeutralButton(tr("Заменить","Replace")){_,_->replaceInDraft(field.text.toString())}
             .setPositiveButton(tr("Найти далее","Find next")){_,_->
                 val query=field.text.toString()
                 if(query.isBlank()||!editable())return@setPositiveButton

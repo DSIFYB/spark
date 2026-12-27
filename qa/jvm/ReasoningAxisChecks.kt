@@ -6,7 +6,7 @@ import kotlin.math.roundToInt
 
 fun main(){
     val policy=ReasoningStepGeometry
-    check(policy.TRACK_DP==6&&policy.SELECTED_DP in 22..26&&policy.TOUCH_DP>=48)
+    check(policy.TRACK_DP==8&&policy.SELECTED_DP==26&&policy.TOUCH_DP>=48)
     for(dpWidth in listOf(250,280,296,320,360,411,520))for(density in listOf(1f,1.5f,2.75f,3.5f))for(count in 2..7){
         val width=(dpWidth*density).roundToInt()
         val axis=policy.axis(width,density,count)

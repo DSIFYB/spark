@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Monolith 6.0 · Макет интерфейса</title>
+<style>
+@font-face{font-family:Golos;src:url(../../app/src/main/assets/fonts/golos.ttf);font-weight:400 900}
+*{box-sizing:border-box}
+body{margin:0;display:grid;place-items:center;min-height:100dvh;background:#dfe2e9;font:460 16px Golos,sans-serif}
+main{--bg:#f7f7f5;--card:white;--soft:#edeef1;--line:#e0e1e5;--ink:#15161b;--muted:#555b67;--accent:#3454bd;position:relative;background:var(--bg);color:var(--ink);width:min(100vw,430px);height:min(900px,100dvh);display:flex;flex-direction:column;padding:10px 20px 16px}
+main.dark{--bg:#101114;--card:#1a1c21;--soft:#23262e;--line:#323640;--ink:#f5f5f7;--muted:#b5b9c4;--accent:#a4bbff}
+@media(min-width:500px){main{border-radius:34px;height:min(900px,94dvh);box-shadow:0 12px 64px #16234225}}
+button,input{font:inherit;color:inherit;background:none;border:0;min-width:0}
+button{font-weight:640;cursor:pointer;min-height:44px;padding:0}
+button:active{opacity:.65}
+header,section,footer,nav,.item{display:flex;align-items:center;gap:8px}
+header,section{justify-content:space-between}
+header button{width:44px}
+header{margin:0 -10px;font-size:15px}
+svg{width:22px;height:22px;vertical-align:middle}
+section{margin-top:clamp(20px,8vh,80px);font-size:19px;font-weight:740}
+section svg{width:33px;height:33px;margin-right:8px}
+section button{font-size:14px;color:var(--accent)}
+h1{font-size:36px;font-weight:790;letter-spacing:-.04em;margin:19px 0}
+nav{border-radius:18px;background:var(--soft);padding:4px;gap:2px}
+nav button{flex:1;border-radius:14px;color:var(--muted);font-size:14px}
+nav .selected{background:var(--card);color:var(--ink);box-shadow:0 1px 5px #0001}
+article,aside,dialog{background:var(--card);border-radius:24px;border:1px solid var(--line);margin-top:14px;padding:0 15px}
+.item{width:100%;text-align:left;font-weight:680;gap:12px;padding:16px 0}
+.item+.item{border-top:1px solid var(--line)}
+.item span{flex:1}
+small{display:block;color:var(--muted);font-size:13px;font-weight:460;margin-top:4px}
+i{display:grid;place-items:center;border-radius:13px;width:40px;height:40px;color:var(--accent);background:color-mix(in srgb,var(--accent) 11%,var(--card))}
+.item>svg{width:16px;color:var(--muted)}
+aside{padding:10px 12px;box-shadow:0 3px 14px #00000006}
+aside:focus-within{border-color:var(--accent)}
+aside input{width:100%;padding:10px 6px 16px;outline:none}
+input::placeholder{color:var(--muted)}
+footer button{border-radius:30px;background:var(--soft);width:44px}
+#effort{width:auto;padding:0 14px;font-size:14px}
+#effort svg{margin-right:5px;width:18px}
+#send{margin-left:auto;background:var(--ink);color:var(--bg)}
+dialog{margin:auto;width:min(380px,92vw);color:inherit;padding:20px;max-height:85dvh}
+dialog::backdrop{background:#0b0e1877}
+h2{font-size:22px;margin:0 0 16px}
+dialog button{color:var(--accent);display:block;text-align:left;width:100%}
+#rail{appearance:none;display:block;width:100%;height:52px;margin:8px 0;background:linear-gradient(to right,var(--accent) var(--progress),var(--soft) var(--progress)) center/100% 8px no-repeat}
+#rail::-webkit-slider-thumb{appearance:none;width:26px;height:26px;border-radius:50%;background:repeating-linear-gradient(90deg,var(--card) 0 2px,transparent 2px 4px) center/10px 10px no-repeat var(--accent)}
+@media(max-width:359px){main{padding-inline:14px}h1{font-size:29px}.item{gap:8px}.item span{font-size:15px}article{padding-inline:11px}}
+@media(max-height:735px){section{margin-top:6px}.item{padding:10px 0}h1{margin:9px 0}}
+</style>
+<main>
+<header><button id="menu" aria-label="Студия"></button>DeepSeek<button id="theme" aria-label="Сменить тему"></button></header>
+<section><div><svg viewBox="0 0 52 52"><path fill="currentColor" d="M4 49V14L16 8V43Z"/><path fill="var(--accent)" d="M20 49V8L32 2V43Z"/><path fill="color-mix(in srgb,var(--accent) 45%,currentColor)" d="M36 49V18L48 12V43Z"/></svg>Monolith</div><button id="studio">Студия</button></section>
+<h1>Что создадим?</h1>
+<nav><button>Текст</button><button>Код</button><button>Поиск</button></nav>
+<article></article>
+<div style="flex:1;min-height:4px"></div>
+<aside><input aria-label="Запрос" placeholder="Спросите Monolith"><footer><button id="plus" aria-label="Инструменты"></button><button id="effort"></button><button id="send" aria-label="Об отправке"></button></footer></aside>
+<dialog><h2></h2><div></div><button onclick="this.parentNode.close()">Закрыть</button></dialog>
+</main>
+<script>
+const $=s=>document.querySelector(s)
+const svg=d=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+d+'"/></svg>'
+const file='M5 3H14L19 8V21H5ZM14 3V8H19M9 12H15M9 16H13'
+const edit='M4 20L5 15L17 3L21 7L9 19ZM14 6L18 10'
+const rows=[
+[[file,'Открыть файл','Документ, фото или таблица'],[edit,'Подготовить отчёт','Word и PDF с таблицами'],['M2 6Q2 4 4 4H9L12 7H20Q22 7 22 9V18Q22 20 20 20H4Q2 20 2 18ZM3 10H21','Мои проекты','Продолжить работу с файлами']],
+[['M7 7L2 12L7 17M17 7L22 12L17 17M14 4L10 20','Создать веб-проект','HTML, CSS и JavaScript'],[edit,'Редактор кода','Работает без подключения'],[file,'Разобрать код','Прикрепить исходник']],
+[['M2 12A10 10 0 1 0 22 12A10 10 0 1 0 2 12M2 12H22M12 2Q3 12 12 22Q21 12 12 2','Веб-поиск','Источники для следующего ответа'],['M3 10A7 7 0 1 0 17 10A7 7 0 1 0 3 10M15 15L21 21','Исследование','План и сопоставление источников'],['M3 4H21V17H10L4 21V17H3Z','Учебный режим','Объяснения и практика']]]
+const dialog=$('dialog'),body=$('dialog div')
+function openPanel(title){$('h2').textContent=title;body.replaceChildren();if(!dialog.open)dialog.showModal()}
+function info(t){openPanel(t);body.textContent='Это интерактивный макет. Работа с файлами и отправка запросов доступны в приложении.'}
+function tabs(n){
+ document.querySelectorAll('nav button').forEach((b,i)=>{b.classList.toggle('selected',n===i);b.onclick=()=>tabs(i)})
+ $('article').replaceChildren()
+ for(const [icon,title,note] of rows[n]){
+ const b=document.createElement('button');b.className='item'
+ b.innerHTML='<i>'+svg(icon)+'</i><span>'+title+'<small>'+note+'</small></span>'+svg('M9 6L15 12L9 18')
+ b.onclick=()=>info(title);$('article').append(b)
+ }}
+tabs(0)
+$('#menu').innerHTML=svg('M3 8H21M3 15H15')
+$('#theme').innerHTML=svg('M20 14A9 9 0 0 1 10 3A9 9 0 1 0 20 14Z')
+$('#theme').onclick=()=>$('main').classList.toggle('dark')
+$('#plus').innerHTML=svg('M5 12H19M12 5V19')
+$('#send').innerHTML=svg('M12 19V5M5 12L12 5L19 12')
+$('#send').onclick=()=>info('Отправка')
+$('#studio').onclick=$('#plus').onclick=$('#menu').onclick=()=>{
+ openPanel('Студия')
+ for(const t of ['Библиотека чата','Проекты','Редактор','Изображения','Память профиля','Навыки','Агент']){
+ const b=document.createElement('button');b.textContent=t;b.onclick=()=>info(t);body.append(b)
+ }}
+const levels=['Низкий','Средний','Высокий','Максимум']
+let level=2
+function renderLevel(){$('#effort').innerHTML=svg('M3 16H7L11 6L15 18L18 10H21')+levels[level]}
+renderLevel()
+$('#effort').onclick=()=>{
+ openPanel('Уровень рассуждения')
+ body.innerHTML='<strong></strong><input type="range" min="0" max="3" id="rail" aria-label="Уровень рассуждения"><small>Набор уровней зависит от модели</small>'
+ const r=$('#rail');r.value=level;r.oninput=()=>{level=Number(r.value);r.style.setProperty('--progress',level*100/3+'%');$('strong').textContent=levels[level];renderLevel()};r.oninput()
+}
+</script></html>

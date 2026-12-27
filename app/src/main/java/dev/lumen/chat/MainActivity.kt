@@ -433,7 +433,7 @@ class MainActivity : Activity() {
         settings = ChatSettings()
         paintSystem()
         val frame = base()
-        frame.addView(label("Monolith",32f,face=serif).apply { gravity=Gravity.CENTER }, ww())
+        frame.addView(label("Monolith",34f,face=headingFace()).apply { gravity=Gravity.CENTER }, ww())
         runCatching{SparkTimerOperations.restoreOnAppEntry(applicationContext)}
         ChatUiStateQueue.execute {
             try {
@@ -1707,17 +1707,133 @@ class MainActivity : Activity() {
     private fun fontSize()=getPreferences(MODE_PRIVATE).getInt("answer_size",AnswerSizePreview.DEFAULT_SP).coerceIn(AnswerSizePreview.MIN_SP,AnswerSizePreview.MAX_SP)
     private fun answerFont()=if(fontStyle()=="book") serif else readingSans
     /** One focusable action per row. Suggestions only populate the current editor. */
-    private fun startRow(symbol:String,title:String,action:()->Unit)=row().apply {
-        minimumHeight=dp(60);background=tap(colors.surface,18)
-        setPaddingRelative(dp(12),dp(10),dp(13),dp(10))
-        isFocusable=true;contentDescription=title
-        addView(decorative(symbol).apply{glyphColor=colors.ink;background=card(colors.soft,12)},lp(dp(36),dp(36)))
-        addView(label(title,15f,colors.ink,medium()).apply{
-            setPaddingRelative(dp(10),0,dp(8),0)
-            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        },lp(0,-2,1f))
-        addView(decorative("chevron").apply{glyphColor=colors.muted;visualScale=.8f},lp(dp(20),dp(24)))
+    private var studioTab=0
+    private fun startRow(symbol:String,title:String,note:String="",action:()->Unit)=row().apply {
+        val p=SparkVisualStyle.palette(this@MainActivity,darkMode)
+        val accent=SparkAccent.color(this@MainActivity,darkMode,p.highlight)
+        minimumHeight=dp(64)
+        background=RippleDrawable(ColorStateList.valueOf(p.press),card(p.surface,19,p.line),card(Color.WHITE,19))
+        setPaddingRelative(dp(13),dp(12),dp(12),dp(12))
+        isFocusable=true;contentDescription=if(note.isBlank())title else "$title. $note"
+        addView(decorative(symbol).apply{
+            glyphColor=accent;background=card(SettingsChrome.mix(p.surface,accent,if(darkMode).14f else .09f),13)
+        },lp(dp(40),dp(40)))
+        val copy=vbox().apply{
+            setPaddingRelative(dp(12),0,dp(6),0)
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            addView(label(title,16f,p.ink,SparkTypography.ui(this@MainActivity,680)).apply{letterSpacing=-.017f},ww())
+            if(note.isNotBlank())addView(label(note,13f,p.muted).apply{setPadding(0,dp(3),0,0)},ww())
+        }
+        addView(copy,lp(0,-2,1f))
+        addView(decorative("chevron").apply{glyphColor=p.muted;visualScale=.8f},lp(dp(20),dp(24)))
         setOnClickListener{action()}
+    }
+
+    private fun openStudio(chat:ChatThread){
+        if(page!="chat"||active?.id!=chat.id||chat.temporary||localBusy())return
+        hideIme()
+        val body=vbox()
+        var window:Dialog?=null
+        fun item(symbol:String,title:String,note:String,run:()->Unit){
+            body.addView(startRow(symbol,title,note){
+                window?.dismiss()
+                if(page=="chat"&&active?.id==chat.id&&!localBusy())run()
+            },ww())
+            space(body,7)
+        }
+        item("folder",tr("Библиотека чата","Chat library"),tr("Вложения и готовые файлы","Attachments and results")){openChatFiles()}
+        item("work",tr("Проекты","Projects"),tr("Файлы и общий контекст","Files and shared context")){openProjects()}
+        item("new",tr("Редактор","Editor"),tr("Текст и код на устройстве","Local text and code")){WorkspaceActivity.launch(this)}
+        item("spark",tr("Изображения","Images"),tr("Режим создания и правки","Creation and editing mode")){
+            if(imageComposerMode.current(chat)==null)toggleImageMode()
+        }
+        item("memory",tr("Память профиля","Profile memory"),tr("Настроить или удалить факты","Manage saved facts")){
+            startActivityForResult(ProfileMemoryActivity.intent(this,settings.baseUrl,darkMode),ProfileMemoryActivity.REQUEST_CODE)
+        }
+        item("reasoning",tr("Навыки","Skills"),tr("Свои инструкции для модели","Custom instructions")){openSkills()}
+        if(!isAgentChat(chat.id))item("notification",tr("Агент","Agent"),tr("Задачи, напоминания и заметки","Tasks, reminders and notes")){openAgent()}
+        window=dialog().setTitle(tr("Студия","Studio")).setView(body).setNegativeButton(tr("Закрыть","Close"),null).show()
+    }
+
+    private fun studioHome(chat:ChatThread,connected:Boolean,compact:Boolean):LinearLayout{
+        val p=SparkVisualStyle.palette(this,darkMode)
+        val accent=SparkAccent.color(this,darkMode,p.highlight)
+        val welcome=vbox()
+        val brand=row()
+        brand.addView(MonolithMark(this,p.ink,accent),lp(dp(33),dp(33)))
+        brand.addView(label("Monolith",19f,p.ink,headingFace()).apply{
+            letterSpacing=-.035f;setPaddingRelative(dp(7),0,0,0)
+        },lp(0,-2,1f))
+        brand.addView(label(tr("Студия","Studio"),14f,accent,medium()).apply{
+            gravity=Gravity.CENTER;minimumHeight=dp(48);isFocusable=true
+            setPadding(dp(9),0,dp(9),0);background=tap(Color.TRANSPARENT,16)
+            setOnClickListener{openStudio(chat)}
+        },lp(-2,-2))
+        welcome.addView(brand,ww())
+        space(welcome,if(compact)12 else 20)
+        welcome.addView(label(tr("Что создадим?","What shall we make?"),if(compact)29f else 36f,p.ink,headingFace()).apply{
+            letterSpacing=-.04f;accessibilityHeadingCompat();setLineSpacing(0f,1f)
+        },ww())
+        space(welcome,if(compact)14 else 20)
+        val tabs=row().apply{background=card(p.soft,19);setPadding(dp(3),dp(3),dp(3),dp(3))}
+        val items=vbox()
+        val labels=listOf(tr("Текст","Write"),tr("Код","Code"),tr("Поиск","Explore"))
+        val buttons=labels.map{title->label(title,14f,p.muted,medium()).apply{
+            gravity=Gravity.CENTER;minimumHeight=dp(48);isFocusable=true
+            setPadding(dp(2),dp(4),dp(2),dp(4))
+            tabs.addView(this,lp(0,-2,1f))
+        }}
+        fun show(index:Int,animate:Boolean){
+            studioTab=index
+            buttons.forEachIndexed{i,v->
+                v.isSelected=i==index
+                v.setTextColor(if(v.isSelected)p.ink else p.muted)
+                v.background=tap(if(v.isSelected)p.surface else Color.TRANSPARENT,16)
+            }
+            items.removeAllViews()
+            fun add(icon:String,title:String,note:String,run:()->Unit){
+                if(items.childCount>0)space(items,8)
+                items.addView(startRow(icon,title,note,run),ww())
+            }
+            when(index){
+                0->{
+                    add("file",tr("Открыть файл","Attach a file"),tr("Документ, фото или таблица","Document, photo or spreadsheet")){pickAttachment()}
+                    add("new",tr("Подготовить отчёт","Prepare a report"),tr("Word и PDF с таблицами","Word and PDF with tables")){
+                        suggestDraft(chat.id,tr("Подготовь отчёт по моим материалам. Выдели выводы, включи таблицу результатов и предоставь DOCX и PDF. Тема — ","Prepare a report with findings and a results table. Provide DOCX and PDF. Topic — "))
+                    }
+                    add("folder",tr("Мои проекты","My projects"),tr("Продолжить работу с файлами","Continue working with files")){openProjects()}
+                }
+                1->{
+                    add("work",tr("Создать веб-проект","Build a web project"),tr("HTML, CSS и JavaScript","HTML, CSS and JavaScript")){
+                        suggestDraft(chat.id,tr("Создай проект из index.html, style.css и game.js. Подключи обычный скрипт в конце body. Проверь check-web index.html. Задача — ","Create index.html, style.css and game.js. Load the classic script at the end of body. Run check-web index.html. Goal — "))
+                    }
+                    add("new",tr("Редактор кода","Code editor"),tr("Работает без подключения","Available offline")){WorkspaceActivity.launch(this)}
+                    add("file",tr("Разобрать код","Review code"),tr("Прикрепить исходник","Attach a source file")){pickAttachment()}
+                }
+                else->{
+                    add("globe",tr("Веб-поиск","Web search"),tr("Источники для следующего ответа","Sources for the next answer")){
+                        if(researchModeNext!=ResearchMode.WEB)toggleResearchMode(ResearchMode.WEB)
+                    }
+                    add("search",tr("Исследование","Research"),tr("План и сопоставление источников","Plan and compare sources")){
+                        if(researchModeNext!=ResearchMode.DEEP)toggleResearchMode(ResearchMode.DEEP)
+                    }
+                    add("chat",tr("Учебный режим","Study mode"),tr("Объяснения и практика","Explanations and practice")){chooseStudyMode()}
+                }
+            }
+            items.animate().cancel();items.alpha=1f;items.translationY=0f
+            if(animate&&motionOn()){
+                items.alpha=.5f;items.translationY=dp(5).toFloat()
+                items.animate().alpha(1f).translationY(0f).setDuration(160).start()
+            }
+        }
+        buttons.forEachIndexed{i,v->v.setOnClickListener{if(i!=studioTab)show(i,true)}}
+        welcome.addView(tabs,ww());space(welcome,12);welcome.addView(items,ww())
+        show(studioTab,false)
+        if(!connected){
+            space(welcome,10)
+            welcome.addView(label(tr("Для ответов ИИ подключи модель. Редактор доступен офлайн.","Connect a model for AI replies. The editor works offline."),13f,p.muted),ww())
+        }
+        return welcome
     }
 
     private fun suggestDraft(id:String,example:String) {
@@ -1777,31 +1893,7 @@ class MainActivity : Activity() {
             }else{
                 val connected=key.isNotBlank() && settings.model.isNotBlank()
                 val compact=resources.configuration.screenWidthDp<360 || resources.configuration.fontScale>1.3f
-                val welcome=vbox().apply{gravity=Gravity.START}
-                welcome.addView(label(tr("Чем помочь?","How can I help?"),if(compact)26f else 32f,face=headingFace()).apply{
-                    letterSpacing=-.025f;accessibilityHeadingCompat()
-                    setLineSpacing(0f,1.04f)
-                },ww())
-                space(welcome,if(compact)14 else 22)
-                if(connected){
-                    welcome.addView(startRow("file",tr("Прикрепить файл","Attach a file")){pickAttachment()},ww())
-                    space(welcome,8)
-                    welcome.addView(startRow("new",tr("Составить отчёт","Draft a report")){
-                        suggestDraft(chat.id,tr("Подготовь отчёт в Word по моим материалам. Выдели основные выводы и добавь таблицу с результатами.",
-                            "Create a Word report from my materials. Include the key findings and a table of results."))
-                    },ww())
-                    space(welcome,8)
-                    welcome.addView(startRow("chat",tr("Разобрать тему","Explore a topic")){
-                        suggestDraft(chat.id,tr("Объясни на примере, чем отличаются митоз и мейоз.","Use an example to explain how mitosis and meiosis differ."))
-                    },ww())
-                }else{
-                    welcome.addView(label(tr("Для работы с документами подключи модель. Расчёты доступны уже сейчас.",
-                        "Connect a model to work with documents. Calculations are available now."),15f,colors.muted),ww())
-                    space(welcome,16)
-                    welcome.addView(startRow("plus",tr("Пример расчёта","Try a calculation")){
-                        suggestDraft(chat.id,"(1250 + 750) × 0.85")
-                    },ww())
-                }
+                val welcome=studioHome(chat,connected,compact)
                 empty.addView(welcome,lp(if(resources.configuration.screenWidthDp>=500)dp(420) else -1,-2))
             }
             if(key.isBlank() || settings.model.isBlank()) {
@@ -3429,6 +3521,14 @@ class MainActivity : Activity() {
         header.addView(label(tr("Файлы чата","Chat files"),20f,face=headingFace()).apply{accessibilityHeadingCompat()},lp(0,-2,1f))
         header.addView(icon("close",tr("Закрыть файлы","Close files"),tint=colors.muted){closeDrawer()},lp(dp(48),dp(48)))
         pane.addView(header,ww());space(pane,4)
+        val filter=EditText(this).apply{
+            setSingleLine(true);hint=tr("Найти по имени","Find by name")
+            setTextColor(colors.ink);setHintTextColor(colors.muted);textSize=15f
+            typeface=sans;background=card(colors.soft,15);minimumHeight=dp(48)
+            setPadding(dp(13),0,dp(13),0)
+            filters=arrayOf(android.text.InputFilter.LengthFilter(120))
+        }
+        pane.addView(filter,ww());space(pane,5)
         val scroll=ScrollView(this).apply{isFillViewport=false;overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS}
         val list=vbox()
         scroll.addView(list,ViewGroup.LayoutParams(-1,-2));pane.addView(scroll,lp(-1,0,1f))
@@ -3439,8 +3539,9 @@ class MainActivity : Activity() {
             if(drawer!==overlay||!filesDrawer)return
             val serial=++refreshSerial
             val old=scroll.scrollY
+            val needle=filter.text.toString().trim()
             disk.execute{
-                val entries=runCatching{ChatFileProjection.list(chat)}.getOrNull()
+                val entries=runCatching{ChatFileProjection.list(chat).filter{it.name.contains(needle,true)}}.getOrNull()
                 main{
             if(drawer!==overlay||active?.id!=owner||serial!=refreshSerial||!filesDrawer)return@main
             list.removeAllViews()
@@ -3449,8 +3550,12 @@ class MainActivity : Activity() {
                 list.addView(buttonLink(tr("Обновить","Refresh")){render()},ww());return@main
             }
             val workFiles=linkedWork(chat).flatMap{it.turns}.sortedByDescending{it.updatedAt}
-            val hasWorkFiles=workFiles.any{it.files.isNotEmpty()||it.artifacts.isNotEmpty()||it.codingMode}
-            if(entries.isEmpty()&&!hasWorkFiles)list.addView(label(tr("В этом чате пока нет файлов.","No files in this chat yet."),14f,colors.muted).apply{
+            fun matches(name:String)=name.contains(needle,true)
+            val hasWorkFiles=workFiles.any{task->
+                task.files.any{matches(it.name)&&(it.name!=WorkFollowupContext.DISPLAY_NAME||it.original!=null)}||
+                task.artifacts.any{matches(it.name)}||task.codingMode&&matches(task.title)
+            }
+            if(entries.isEmpty()&&!hasWorkFiles)list.addView(label(if(needle.isEmpty())tr("В этом чате пока нет файлов.","No files in this chat yet.") else tr("Совпадений нет","No matches"),14f,colors.muted).apply{
                 setPadding(dp(6),dp(18),dp(6),dp(8))
             },ww())
             for(entry in entries.take(limit)){
@@ -3511,14 +3616,14 @@ class MainActivity : Activity() {
                 var shown=0
                 val seenWorkInputs=HashSet<String>()
                 workFiles.forEach{task->
-                    task.artifacts.forEach{file->if(shown++<limit)list.addView(buttonLink(file.name){
+                    task.artifacts.forEach{file->if(matches(file.name)&&shown++<limit)list.addView(buttonLink(file.name){
                         closeDrawer(false);openUnifiedArtifact(owner,task.id,file.id)
                     },ww())}
-                    task.files.filter{(it.name!=WorkFollowupContext.DISPLAY_NAME||it.original!=null)&&seenWorkInputs.add(it.id)}
+                    task.files.filter{(it.name!=WorkFollowupContext.DISPLAY_NAME||it.original!=null)&&matches(it.name)&&seenWorkInputs.add(it.id)}
                         .forEach{file->if(shown++<limit)list.addView(buttonLink(file.name){
                             closeDrawer(false);openUnifiedInput(owner,task.id,file.id)
                         },ww())}
-                    if(task.codingMode&&shown++<limit)list.addView(buttonLink(tr("Рабочая папка · ","Workspace · ")+task.title){
+                    if(task.codingMode&&matches(task.title)&&shown++<limit)list.addView(buttonLink(tr("Рабочая папка · ","Workspace · ")+task.title){
                         closeDrawer(false);openAdvancedWork(task.id)
                     },ww())
                 }
@@ -3530,6 +3635,8 @@ class MainActivity : Activity() {
             }
         }
         list.addView(label(tr("Загружаю файлы…","Loading files…"),13f,colors.muted),ww())
+        val refilter=Runnable{if(drawer===overlay){limit=100;scroll.scrollTo(0,0);render()}}
+        watch(filter){refreshSerial++;filter.removeCallbacks(refilter);filter.postDelayed(refilter,180)}
         drawerRefresh={render()};render();pane.requestFocus()
     }
 
@@ -5688,6 +5795,7 @@ class MainActivity : Activity() {
             body.addView(item,ww())
         }
         if(!chat.temporary){
+            option("work",tr("Студия","Studio"),tr("Проекты, редактор, память и навыки","Projects, editor, memory and skills")){openStudio(chat)}
             group(tr("Вложения","Attachments"))
             option("attachment",tr("Прикрепить файл","Attach a file"),tr("Документы, текст и фотографии","Documents, text and photos")){pickAttachment()}
             option("folder",tr("Файлы чата","Chat files"),tr("Загруженные и созданные в этом чате","Uploaded and created in this chat")){openChatFiles()}

@@ -39,6 +39,13 @@ fun main(args:Array<String>){
         val text=wordHeader+course
         for(format in listOf(ArtifactFormat.DOCX,ArtifactFormat.PDF)){
             val header=if(format==ArtifactFormat.DOCX)wordHeader else style.header()
+            val sample=header+"Тест и тест\n[PAGE_BREAK]\nТЕСТ"
+            val plan60=DocumentReplacement.prepare(format,sample,"тест","Пример")
+            check(plan60.count==3&&plan60.value==header+"Пример и Пример\n[PAGE_BREAK]\nПример")
+            check(DocumentReplacement.prepare(format,sample,"PAGE","PART").value==sample)
+            check(runCatching{DocumentReplacement.prepare(format,sample,"тест","")}.isFailure)
+            check(runCatching{DocumentReplacement.prepare(format,header+"я".repeat(1000),"я","x".repeat(250))}.isFailure)
+            println("PASS $format replacement with protected layout, breaks, size and empty-section refusal")
             val plan=DocumentExportPlan.parse(format,header+course,true)
             check(plan.blocks==DocumentExportPlan.parse(format,course,true).blocks)
             for(bad in listOf(header.replace("14","80")+course,header+header+course,course+"\n"+header)){
