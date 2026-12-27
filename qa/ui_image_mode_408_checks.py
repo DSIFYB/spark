@@ -10,7 +10,7 @@ assert 'SparkComposerDock(this,field,attach,toolRow,sendControl)' in composer
 assert 'imageRouteChip=imageRoute' in composer and 'imageComposerMode.switch(current)' in composer
 assert 'imageComposerMode.clear()' in main.split('private fun markActive(',1)[1].split('private fun generationActive(',1)[0]
 refresh=main.split('private fun refreshImageMode()',1)[1].split('private fun openEffortMenu()',1)[0]
-assert 'isSelected=enabled' in refresh and 'Правка последней' in refresh and 'Новое' in refresh and 'contentDescription="Image: $modeLabel"' in refresh
+assert 'isSelected=enabled' in refresh and 'choice?.route is ImageRoute.Edit->tr("Правка картинки","Edit image")' in refresh and 'choice?.route==ImageRoute.New->tr("Новая картинка","New image")' in refresh and 'contentDescription="Image: $modeLabel"' in refresh
 send=main.split('private fun sendDraft()',1)[1].split('private fun retryLast()',1)[0]
 assert send.index('startCheck(c,turns,title,true,explicit);return')<send.index('AgentAlarmIntent.resolve')
 assert 'explicitImageRequest=explicit!=null' in send and 'explicitImageTurn=explicit' in main

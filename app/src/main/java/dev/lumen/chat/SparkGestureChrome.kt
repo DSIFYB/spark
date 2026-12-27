@@ -28,9 +28,14 @@ internal class SparkGesturePad(
     private var startX=0f
     private var startY=0f
     private var gesture:SparkGestureNavigation.SwipeSession?=null
+    var onPreview:((SparkGestureNavigation.Preview?)->Unit)?=null
+    private var shown:SparkGestureNavigation.Preview?=null
+    private fun show(next:SparkGestureNavigation.Preview?){
+        if(shown!=next){shown=next;onPreview?.invoke(next)}
+    }
     var swipesEnabled=false
         set(value){if(field!=value)cancelForGeometry();field=value}
-    fun cancelForGeometry(){gesture?.cancel();isPressed=false}
+    fun cancelForGeometry(){gesture?.cancel();isPressed=false;show(null)}
     init{
         minimumHeight=(SparkGestureNavigation.TAP_DP*density+.5f).toInt()
         descendantFocusability=ViewGroup.FOCUS_BLOCK_DESCENDANTS
@@ -38,7 +43,7 @@ internal class SparkGesturePad(
         importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_YES
         setOnClickListener{onMenu()}
     }
-    private fun reset(){gesture=null;isPressed=false}
+    private fun reset(){gesture=null;isPressed=false;show(null)}
     override fun onTouchEvent(event:MotionEvent):Boolean{
         // A TalkBack double-tap/keyboard activation is the normal native
         // click. Do not steal touch-exploration gestures from accessibility.
@@ -55,11 +60,15 @@ internal class SparkGesturePad(
             }
             MotionEvent.ACTION_MOVE->{
                 if(event.pointerCount!=1)gesture?.cancel()
-                else gesture?.move((event.x-startX)/density,(event.y-startY)/density)
+                else {
+                    val dx=(event.x-startX)/density;val dy=(event.y-startY)/density
+                    gesture?.move(dx,dy)
+                    show(gesture?.preview(dx,dy))
+                }
                 if(gesture?.tapEligible!=true)isPressed=false
             }
             MotionEvent.ACTION_POINTER_DOWN,MotionEvent.ACTION_POINTER_UP->{
-                gesture?.cancel();isPressed=false
+                gesture?.cancel();isPressed=false;show(null)
             }
             MotionEvent.ACTION_UP->{
                 if(event.pointerCount!=1)gesture?.cancel()

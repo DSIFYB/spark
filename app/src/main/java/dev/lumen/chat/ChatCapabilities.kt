@@ -7,11 +7,21 @@ import java.util.Locale
  * to stored history/drafts or to workspace/file requests. No provider tools are implied.
  */
 internal object ChatCapabilities {
-    private const val INLINE_HINT = "\n\n[Lumen client capability: the app automatically displays a fenced ```lumen-widget block containing HTML as the live widget directly in this chat. Use the reserved lumen-widget fence for the live widget, not a regular html code fence. For ordinary interactive answers, give a short relevant explanation first, then one complete live widget block, then a concise interpretation or conclusion that helps the user understand what changing the controls means. For an explicit widget-only, graphic-only or no-prose request, return exactly one complete block and no other text. Do not tell the user to save/open an HTML file or browser or mention code/preview. Self-contained HTML, inline CSS/JS, responsive touch controls, no external resources or network. Keep controls in normal document flow in a wrapping layout, separated from the diagram. For dynamic SVG geometry, use an explicit fitting viewBox that includes every shape and label at all slider extremes, preserve aspect ratio, keep the drawing inside its own viewport (overflow hidden), and recompute bounds when geometry changes. Use the same SVG coordinate units for the viewBox and every shape (including any scaled geometry). Never draw over labels, sliders or buttons. Avoid fixed oversized drawing widths and absolute overlays across controls. Seamless chat content: transparent background, body margin 0, full available width, compact intrinsic height (not 100vh), no outer card/border/header. Use neutral adaptive colors with CSS prefers-color-scheme (light/dark), keep requested labels and live values readable.]"
+    private const val INLINE_HINT = "\n\n[Lumen client capability: the app automatically displays a fenced ```lumen-widget block containing HTML as the live widget directly in this chat. Use the reserved lumen-widget fence for the live widget, not a regular html code fence. For ordinary interactive answers, give a short relevant explanation first, then one complete live widget block, then a concise interpretation or conclusion that helps the user understand what changing the controls means. For an explicit widget-only, graphic-only or no-prose request, return exactly one complete block and no other text. Do not tell the user to save/open an HTML file or browser or mention code/preview. Self-contained HTML, inline CSS/JS, responsive touch controls, no external resources or network. For 3D on a phone support one-finger drag with Pointer Events for rotation, pinch or labelled accessible + / − controls for zoom, and reset. Do not rely on mouse/wheel/hover or describe desktop controls as the only option. Keep controls in normal document flow in a wrapping layout, separated from the diagram. For dynamic SVG geometry, use an explicit fitting viewBox that includes every shape and label at all slider extremes, preserve aspect ratio, keep the drawing inside its own viewport (overflow hidden), and recompute bounds when geometry changes. Use the same SVG coordinate units for the viewBox and every shape (including any scaled geometry). Never draw over labels, sliders or buttons. Avoid fixed oversized drawing widths and absolute overlays across controls. Seamless chat content: transparent background, body margin 0, full available width, compact intrinsic height (not 100vh), no outer card/border/header. Use neutral adaptive colors with CSS prefers-color-scheme (light/dark), keep requested labels and live values readable.]"
 
     // Explicit Unicode word boundaries work the same on Android ICU and desktop JVM.
     private const val B = "(?:(?<![\\p{L}\\p{M}\\p{N}_])(?=[\\p{L}\\p{M}\\p{N}_])|(?<=[\\p{L}\\p{M}\\p{N}_])(?![\\p{L}\\p{M}\\p{N}_]))"
     private val explicit = Regex("(?:${B}и?нтерактив\\p{L}*${B}|${B}interactive${B}|交互式?|互动式?)")
+    // Explicit, short noun phrases need no imperative: "интерактивную пирамиду 3д".
+    // Anchor the entire phrase; explanations, quotes, translations and code requests
+    // must not gain executable presentation from an incidental adjective.
+    private val spatial=Regex("""^\s*(?:и?нтерактивн\p{L}*|interactive)\s+(?:(?:3[дd]|тр[её]хмерн\p{L}*)[-\s]+)?(?:пирамид\p{L}*|куб(?:а|ик\p{L}*)?|сфер\p{L}*|конус\p{L}*|цилиндр\p{L}*|призм\p{L}*|pyramid|cube|sphere|cone|cylinder|prism)(?:\s+(?:3[дd]|в\s+3[дd]))?\s*[.!]?\s*$""")
+    fun spatialRequest(text:String)=text.length<=160&&spatial.matches(text.lowercase(Locale.ROOT))
+    fun explicitInteractive(text:String):Boolean {
+        val query=text.take(12_000).lowercase(Locale.ROOT)
+        return isExplicitRequest(query)&&!suppressWidget(query)&&
+            (explicit.containsMatchIn(query)||widgetWord.containsMatchIn(query)||controls.containsMatchIn(query)||dynamic.containsMatchIn(query))
+    }
     private val controls = Regex("(?:${B}ползун(?:ок|к\\p{L}*)${B}|${B}слайдер\\p{L}*${B}|${B}slider${B}|滑块|滑动条)")
     private val dynamic = Regex("(?:${B}с\\s+измен(?:яем\\p{L}*|ением)${B}|${B}мож(?:но|ет|ешь|ем)\\s+(?:сам\\p{L}*\\s+)?(?:менять|изменять|регулировать|двигать)${B}|${B}мог(?:у|ли)?\\s+(?:сам\\p{L}*\\s+)?(?:менять|изменять|регулировать|двигать)${B}|${B}(?:adjustable|changeable|draggable)${B}|可调节|可拖动)")
     private val create = Regex("(?:${B}(?:покаж\\p{L}*|сдела\\p{L}*|созда\\p{L}*|нарису\\p{L}*|постро\\p{L}*|сгенер\\p{L}*|вывед\\p{L}*|добав\\p{L}*|визуализир\\p{L}*|хочу|дай|show|make|create|generate|draw|build|give|plot)${B}|展示|显示|制作|创建|生成|画一个)")
@@ -93,7 +103,7 @@ internal object ChatCapabilities {
         if (definition.containsMatchIn(text)||requestsSource(text))return false
         if(drawing(text))return true
         if(noWidget.containsMatchIn(text))return false
-        return namedWidget.containsMatchIn(text) || interactiveObject.containsMatchIn(text) || shortWidget.containsMatchIn(text) ||
+        return spatialRequest(text)||namedWidget.containsMatchIn(text) || interactiveObject.containsMatchIn(text) || shortWidget.containsMatchIn(text) ||
             (create.containsMatchIn(text) && (explicit.containsMatchIn(text) || controls.containsMatchIn(text) ||
                 dynamic.containsMatchIn(text)||widgetWord.containsMatchIn(text)&&chatEmbed.containsMatchIn(text)))
     }

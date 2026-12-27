@@ -10,7 +10,7 @@ import android.graphics.Path
  */
 internal object SparkIconGlyphs {
     private val keys = setOf(
-        "plus", "new", "folder", "model", "reasoning", "temperature",
+        "back", "previous", "next", "more", "code", "plus", "new", "folder", "model", "reasoning", "temperature",
         "system_prompt", "arena", "behavior", "compression", "context_budget",
         "memory", "notification", "accent", "history", "chat", "chats", "work", "speed",
         "globe", "copy", "close", "chevron", "search", "file", "check", "download", "settings"
@@ -25,7 +25,7 @@ internal object SparkIconGlyphs {
             pen.style = Paint.Style.STROKE
             pen.strokeCap = Paint.Cap.ROUND
             pen.strokeJoin = Paint.Join.ROUND
-            pen.strokeWidth = 1.8f
+            pen.strokeWidth = SparkDesignTokens.Shape.ICON_STROKE_DP
             fun line(x1: Float, y1: Float, x2: Float, y2: Float) = canvas.drawLine(x1, y1, x2, y2, pen)
             fun poly(vararg coords: Float) {
                 val path = Path()
@@ -42,6 +42,11 @@ internal object SparkIconGlyphs {
                 pen.style = Paint.Style.STROKE
             }
             when (shape) {
+                "back" -> {line(-7f,0f,7.5f,0f);poly(-1f,-6f,-7f,0f,-1f,6f)}
+                "previous" -> poly(3f,-6f,-3f,0f,3f,6f)
+                "next" -> poly(-3f,-6f,3f,0f,-3f,6f)
+                "more" -> {dot(-6f,0f,1.35f);dot(0f,0f,1.35f);dot(6f,0f,1.35f)}
+                "code" -> {poly(-4.5f,-4f,-8.5f,0f,-4.5f,4f);poly(4.5f,-4f,8.5f,0f,4.5f,4f);line(1.7f,-7f,-1.7f,7f)}
                 "accent" -> {
                     stroke {
                         moveTo(0f,-9f);cubicTo(4f,-4f,7f,-.5f,7f,3.3f)

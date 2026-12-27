@@ -87,10 +87,22 @@ internal object WorkAnswerRenderer {
             }
             // Do not truncate or transform code. What gets copied is precisely
             // the text between the opening/closing source delimiters.
-            scroll.addView(label(source,(fontSize-2f).coerceAtLeast(12f),ink,mono).apply{
+            val excerpt=SourceExcerpt.fold(source)
+            val sourceView=label(excerpt?:source,(fontSize-2f).coerceAtLeast(12f),ink,mono).apply{
                 setTextIsSelectable(true);setHorizontallyScrolling(true)
-            },android.widget.FrameLayout.LayoutParams(-2,-2))
-            panel.addView(scroll,LinearLayout.LayoutParams(-1,-2));push(panel)
+            }
+            scroll.addView(sourceView,android.widget.FrameLayout.LayoutParams(-2,-2))
+            panel.addView(scroll,LinearLayout.LayoutParams(-1,-2))
+            if(excerpt!=null){
+                val expand=SparkLocale.t(context,"Показать весь код","Show full code")
+                var full=false
+                panel.addView(android.widget.Button(context).apply{
+                    isAllCaps=false;text=expand;textSize=14f;minHeight=dp(48);setTextColor(ink)
+                    background=RippleDrawable(ColorStateList.valueOf(if(dark)0x26ffffff else 0x16000000),null,GradientDrawable().apply{setColor(Color.WHITE);cornerRadius=dp(12).toFloat()})
+                    setOnClickListener{full=!full;sourceView.text=if(full)source else excerpt;text=if(full)SparkLocale.t(context,"Свернуть код","Collapse code") else expand}
+                },LinearLayout.LayoutParams(-1,-2))
+            }
+            push(panel)
         }
 
         fun prose(raw:String){
@@ -116,7 +128,7 @@ internal object WorkAnswerRenderer {
                             // can increase weight, never the entire reply.
                             if(run.code||run.bold||run.italic||line.heading>0){
                                 val strong=run.bold||line.heading>0
-                                val weight=if(strong)SparkDesignTokens.Type.ANSWER_HEADING_WEIGHT else if(run.code)400 else if(book)350 else SparkDesignTokens.Type.REGULAR
+                                val weight=if(strong)SparkDesignTokens.Type.ANSWER_HEADING_WEIGHT else if(run.code)400 else if(book)350 else SparkDesignTokens.Type.READING_WEIGHT
                                 val styled=when{
                                     !book&&!run.code&&!run.italic&&strong->SparkTypography.reading(context,weight)
                                     !strong&&!run.italic->base

@@ -15,9 +15,10 @@ internal object SparkGestureNavigation {
     const val SWIPE_DP = 48f
     private const val DOMINANCE = 1.6f
 
-    enum class Surface { HEADER, DOCK }
+    enum class Surface { HEADER, DOCK, SHEET }
     enum class Destination { CHAT, AGENT }
-    enum class Action { CHAT, AGENT, HISTORY, FILES, MENU }
+    enum class Action { CHAT, AGENT, HISTORY, FILES, MENU, DISMISS }
+    data class Preview(val action:Action,val ready:Boolean)
     enum class Menu { CHAT, AGENT, HISTORY, FILES, NEW_CHAT, PROJECTS, AGENT_MEMORY, SETTINGS, NORMAL_CHROME }
     data class Lane(val inset:Int,val safeForSwipes:Boolean)
 
@@ -82,32 +83,39 @@ internal object SparkGestureNavigation {
             if(axis==null){axis=next;direction=sign}
             else if(axis!=next||direction!=sign)cancel()
         }
-        fun finish(dx:Float,dy:Float,inside:Boolean):Action?{
-            if(finished)return null
-            move(dx,dy);finished=true
-            if(rejected)return null
-            if(!moved)return Action.MENU.takeIf{inside}
+        /** Preview is advisory only. Crossing the threshold never commits an action. */
+        fun preview(dx:Float,dy:Float):Preview? {
+            if(finished||rejected||!moved||!dx.isFinite()||!dy.isFinite())return null
             val x=abs(dx);val y=abs(dy)
-            return when(axis){
+            val action=when(axis){
                 Axis.X->{
-                    if(x<SWIPE_DP||x<=y*DOMINANCE||
-                        direction!=(if(dx>0f)1 else -1))return null
+                    if(surface==Surface.SHEET||x<=y*DOMINANCE||direction!=(if(dx>0f)1 else -1))return null
                     val logical=if(rtl)-dx else dx
                     when{
                         destination==Destination.CHAT&&logical<0f->Action.AGENT
                         destination==Destination.AGENT&&logical>0f->Action.CHAT
-                        else->null
+                        else->return null
                     }
                 }
                 Axis.Y->{
-                    if(y<SWIPE_DP||y<=x*DOMINANCE||
-                        direction!=(if(dy>0f)1 else -1))null
-                    else if(surface==Surface.HEADER&&dy>0f)Action.HISTORY
-                    else if(surface==Surface.DOCK&&dy<0f)Action.FILES
-                    else null
+                    if(y<=x*DOMINANCE||direction!=(if(dy>0f)1 else -1))return null
+                    when{
+                        surface==Surface.HEADER&&dy>0f->Action.HISTORY
+                        surface==Surface.DOCK&&dy<0f->Action.FILES
+                        surface==Surface.SHEET&&dy>0f->Action.DISMISS
+                        else->return null
+                    }
                 }
-                null->null
+                null->return null
             }
+            return Preview(action,maxOf(x,y)>=SWIPE_DP)
+        }
+        fun finish(dx:Float,dy:Float,inside:Boolean):Action?{
+            if(finished)return null
+            move(dx,dy)
+            val action=if(tapEligible&&inside)Action.MENU else preview(dx,dy)?.takeIf{it.ready}?.action
+            finished=true
+            return action
         }
     }
 }

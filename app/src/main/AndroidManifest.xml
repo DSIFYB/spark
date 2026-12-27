@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.lumen.chat.preview" android:versionCode="89" android:versionName="5.0.1">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.lumen.chat.preview" android:versionCode="90" android:versionName="5.0.2">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>

@@ -80,8 +80,8 @@ class DocumentEditorActivity:Activity(){
     private lateinit var paperHost:LinearLayout
     private lateinit var paperLabel:TextView
     private lateinit var pager:LinearLayout
-    private lateinit var previous:TextView
-    private lateinit var next:TextView
+    private lateinit var previous:View
+    private lateinit var next:View
     private lateinit var viewTab:TextView
     private lateinit var editTab:TextView
     private lateinit var root:LinearLayout;private lateinit var filename:TextView;private lateinit var versionButton:TextView
@@ -244,16 +244,11 @@ class DocumentEditorActivity:Activity(){
         root=col().apply{setBackgroundColor(bg);setPadding(dp(12),dp(2),dp(12),dp(6));isFocusableInTouchMode=true}
         val palette=SparkVisualStyle.palette(this,dark)
         val head=SparkCompactNavigation.headerBar(this,bg,palette.line).apply{setPaddingRelative(0,0,0,0)}
-        head.addView(action("‹"){onBackPressed()}.apply{textSize=26f;contentDescription=tr("Назад","Back");setPadding(0,0,0,0);background=tap(bg)},LinearLayout.LayoutParams(dp(48),dp(48)))
+        head.addView(SparkLineButton(this,"back",tr("Назад","Back"),ink){onBackPressed()},LinearLayout.LayoutParams(dp(48),dp(48)))
         filename=label("",18f,ink,true).apply{typeface=SparkTypography.title(this@DocumentEditorActivity);maxLines=if(resources.configuration.fontScale>1.3f)2 else 1;ellipsize=TextUtils.TruncateAt.END;setPaddingRelative(dp(4),dp(2),dp(6),dp(2))}
         head.addView(filename,LinearLayout.LayoutParams(0,-2,1f))
         versionButton=action("v1"){showVersions()}.apply{contentDescription=tr("Версии документа","Document versions");background=tap(soft)}
-        head.addView(android.widget.ImageButton(this).apply{
-            setImageResource(android.R.drawable.ic_menu_search)
-            setColorFilter(ink);background=tap(bg)
-            contentDescription=tr("Найти в тексте","Find in text")
-            setOnClickListener{findText()}
-        },LinearLayout.LayoutParams(dp(48),dp(48)))
+        head.addView(SparkLineButton(this,"search",tr("Найти в тексте","Find in text"),ink){findText()},LinearLayout.LayoutParams(dp(48),dp(48)))
         head.addView(versionButton,LinearLayout.LayoutParams(-2,-2))
         root.addView(head,ww())
         val tabs=row()
@@ -296,8 +291,8 @@ class DocumentEditorActivity:Activity(){
         previewScroll.addView(paperHost,android.widget.FrameLayout.LayoutParams(-1,-2))
         root.addView(previewScroll,LinearLayout.LayoutParams(-1,0,1f))
         pager=row()
-        previous=action("‹"){movePage(-1)}.apply{textSize=22f;contentDescription=tr("Предыдущая страница","Previous page");background=tap(bg)}
-        next=action("›"){movePage(1)}.apply{textSize=22f;contentDescription=tr("Следующая страница","Next page");background=tap(bg)}
+        previous=SparkLineButton(this,"previous",tr("Предыдущая страница","Previous page"),ink){movePage(-1)}
+        next=SparkLineButton(this,"next",tr("Следующая страница","Next page"),ink){movePage(1)}
         paperLabel=label("",12f,muted).apply{gravity=Gravity.CENTER}
         pager.addView(previous,LinearLayout.LayoutParams(dp(48),dp(48)));pager.addView(paperLabel,LinearLayout.LayoutParams(0,-2,1f))
         pager.addView(next,LinearLayout.LayoutParams(dp(48),dp(48)));root.addView(pager,ww())

@@ -28,7 +28,7 @@ internal object SparkTypography {
     fun title(context:Context)=ui(context,SparkDesignTokens.Type.TITLE_WEIGHT)
     fun heading(context:Context,classic:Typeface):Typeface =
         font(context,SparkDesignTokens.Type.UI_FONT,SparkDesignTokens.Type.HEADING,classic)
-    fun reading(context:Context,weight:Int=SparkDesignTokens.Type.REGULAR)=
+    fun reading(context:Context,weight:Int=SparkDesignTokens.Type.READING_WEIGHT)=
         font(context,SparkDesignTokens.Type.SANS_READING_FONT,weight,systemSans(weight))
     /** Book remains opt-in. The lighter optical reading face is not a bold
      * display face; Android's system font size/weight accessibility still applies. */

@@ -352,11 +352,7 @@ class WorkspaceActivity : Activity() {
             setPadding(px(14), px(7), px(14), px(9)); isFocusableInTouchMode = true
         }
         val header = SparkCompactNavigation.headerBar(this,bg,stroke).apply{setPaddingRelative(0,0,0,0)}
-        header.addView(btn("‹") { onBackPressed() }.apply {
-            contentDescription = tr("К чатам", "Back to chats"); textSize = 25f
-            background=android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(if(Color.luminance(bg)>0.5)0x16000000 else 0x22FFFFFF),null,
-                GradientDrawable().apply{setColor(Color.WHITE);cornerRadius=px(24).toFloat()})
-        },LinearLayout.LayoutParams(px(48),px(48)))
+        header.addView(SparkLineButton(this,"back",tr("К чатам","Back to chats"),fg){onBackPressed()},LinearLayout.LayoutParams(px(48),px(48)))
         header.addView(label(tr("Рабочая область", "Workspace"),18f,fg).apply{typeface=SparkTypography.title(this@WorkspaceActivity)},
             LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=px(6)})
         root.addView(header)
@@ -747,14 +743,14 @@ class WorkspaceActivity : Activity() {
         val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         build(row)
         parent.addView(HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false; addView(row, FrameLayout.LayoutParams(-2, -1))
-        }, LinearLayout.LayoutParams(-1, px(53)))
+            isHorizontalScrollBarEnabled = false; setPadding(0,px(2),0,px(3));addView(row, FrameLayout.LayoutParams(-2, -2))
+        }, LinearLayout.LayoutParams(-1, -2))
     }
     private fun action(row: LinearLayout, title: String, callback: () -> Unit): Button =
-        btn(title, callback).apply { row.addView(this, LinearLayout.LayoutParams(-2, px(48)).apply { rightMargin = px(8) }) }
+        btn(title, callback).apply { row.addView(this, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = px(8) }) }
     private fun btn(title: String, callback: () -> Unit) = Button(this).apply {
-        text = title; isAllCaps = false; textSize = 13f; setTextColor(accent); typeface = sans; minWidth = 0; minimumWidth = 0
-        setPadding(px(10), 0, px(10), 0); background = outline(); setOnClickListener { callback() }
+        text = title; isAllCaps = false; textSize = 14f; setTextColor(fg); typeface = SparkTypography.title(this@WorkspaceActivity); minWidth = px(48); minimumWidth = minWidth;minHeight=px(48);minimumHeight=minHeight
+        setPadding(px(12), px(6), px(12), px(6)); background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Color.argb(32,Color.red(fg),Color.green(fg),Color.blue(fg))),outline(),null); setOnClickListener { callback() }
     }
     private fun column() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setPadding(px(20), px(12), px(20), px(10))

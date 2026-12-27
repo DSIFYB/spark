@@ -617,14 +617,14 @@ html,body{margin:0;padding:0;background:transparent;color:$fg;}
 .math-source-fallback{white-space:pre-wrap;overflow-wrap:anywhere;}
 /* Verbal LaTeX data tables use independent, naturally expanding cells instead of
    scaling an entire KaTeX vlist. Mathematical matrices still use KaTeX as before. */
-.math-table-wrap{display:block;max-width:100%;margin:.4em 0;white-space:normal;}
+.math-table-wrap{display:block;max-width:100%;margin:.55em 0;white-space:normal;font-variant-numeric:tabular-nums;}
 .math-table{width:100%;max-width:100%;table-layout:fixed;border-collapse:collapse;font-size:1em;line-height:1.4;}
-.math-table-cell{box-sizing:border-box;vertical-align:middle;padding:.32em .28em;min-width:0;white-space:normal;overflow-wrap:break-word;overflow-wrap:anywhere;border-bottom:1px solid ${if(dark) "#343434" else "#E1E1DD"};}
-.math-table thead th{font-weight:600;vertical-align:bottom;background:$soft;border-bottom:1px solid ${if(dark) "#565656" else "#C6C6C1"};}
+.math-table-cell{box-sizing:border-box;vertical-align:middle;padding:.32em .28em;min-width:0;white-space:normal;overflow-wrap:break-word;overflow-wrap:anywhere;border-bottom:1px solid ${if(dark) "#303236" else "#DFE1E4"};}
+.math-table thead th{font-weight:600;vertical-align:bottom;background:$soft;border-bottom:1px solid ${if(dark) "#53575C" else "#B3B7BD"};}
 .math-table tbody tr:last-child td{border-bottom:0;}
-.math-table-rule .math-table-cell{border-top:1px solid ${if(dark) "#565656" else "#C6C6C1"};}
-.math-table-border-left{border-left:1px solid ${if(dark) "#343434" else "#E1E1DD"};}
-.math-table-border-right{border-right:1px solid ${if(dark) "#343434" else "#E1E1DD"};}
+.math-table-rule .math-table-cell{border-top:1px solid ${if(dark) "#53575C" else "#B3B7BD"};}
+.math-table-border-left{border-left:1px solid ${if(dark) "#303236" else "#DFE1E4"};}
+.math-table-border-right{border-right:1px solid ${if(dark) "#303236" else "#DFE1E4"};}
 .math-table-cell.align-l{text-align:left;}.math-table-cell.align-c{text-align:center;}.math-table-cell.align-r{text-align:right;}
 .math-cell-line{display:block;max-width:100%;min-width:0;line-height:1.45;overflow-wrap:break-word;overflow-wrap:anywhere;}
 .math-cell-line+.math-cell-line{margin-top:.25em;}
@@ -634,7 +634,7 @@ html,body{margin:0;padding:0;background:transparent;color:$fg;}
 .math-table-compact{display:block;position:relative;}
 .math-table-compact thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);}
 .math-table-compact tbody,.math-table-compact tbody tr,.math-table-compact tbody td{display:block;width:100%;}
-.math-table-compact tbody tr{box-sizing:border-box;border:1px solid ${if(dark) "#343434" else "#E1E1DD"};border-radius:.5em;margin:.28em 0;padding:.1em 0;}
+.math-table-compact tbody tr{box-sizing:border-box;border:1px solid ${if(dark) "#303236" else "#DFE1E4"};border-radius:.5em;margin:.28em 0;padding:.1em 0;}
 .math-table-compact tbody td.math-table-cell{box-sizing:border-box;text-align:left;border:0;padding:.22em .5em;}
 .math-table-compact .math-cell-label{display:block;font-weight:600;margin-bottom:.1em;opacity:.85;}
 .math-table-compact .math-cell-label .math-cell-line{line-height:1.28;}

@@ -52,6 +52,7 @@ internal object SparkDesignTokens {
         const val MONO_FONT="fonts/ibm-plex-mono.ttf"
         const val READING_FONT="fonts/source-serif.ttf"
         const val REGULAR=460
+        const val READING_WEIGHT=400
         const val MEDIUM=620
         const val CONTROL_WEIGHT=610
         const val PROGRESS_WEIGHT=640

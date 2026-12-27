@@ -212,6 +212,7 @@ internal class WorkController(private val host:Activity,private val attachConten
     private var activeWorkTrailHasDetails=false
     private var nextDurableRefresh=0L
     private var activeCodingPreview:Pair<InlineWidgets,View>?=null
+    private var answerViewer:InlineWidgets?=null
     private var rendered=""
     private var readError=""
     private var draftId=newLocalId()
@@ -377,11 +378,13 @@ internal class WorkController(private val host:Activity,private val attachConten
         resumed=true
         nextDurableRefresh=android.os.SystemClock.elapsedRealtime()+2_000L
         if(ready&&page=="detail")refresh()
+        answerViewer?.resume(scroll)
         activeCodingPreview?.let{(viewer,viewport)->viewer.resume(viewport)}
         ui.removeCallbacks(poll);ui.post(poll)
     }
     private fun pause(){
         continuationSend=null;queueDraftSave(true);resumed=false;ui.removeCallbacks(poll)
+        answerViewer?.pause()
         activeCodingPreview?.first?.pause()
         activeWorkTrail?.refreshMotion()
     }
@@ -390,6 +393,7 @@ internal class WorkController(private val host:Activity,private val attachConten
         if(isVisible)rememberPosition();continuationSend=null;queueDraftSave(true);destroyed=true;isVisible=false;ui.removeCallbacks(poll)
         targetLookup.cancel();dismissDialogs();draftSaveCallback?.let(ui::removeCallbacks);draftSaveCallback=null
         activeCodingPreview?.first?.clear();activeCodingPreview=null
+        answerViewer?.clear();answerViewer=null
         terminalDisk.shutdownNow();disk.shutdown()
     }
 
@@ -652,7 +656,7 @@ internal class WorkController(private val host:Activity,private val attachConten
         val sc=ScrollView(this).apply {isFillViewport=true;overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS}
         val body=col().apply{setPadding(dp(16),dp(12),dp(16),dp(16))}
         sc.addView(body,ViewGroup.LayoutParams(-1,-2));outer.addView(sc,lp(-1,0,1f))
-        sc.setOnScrollChangeListener{_,_,_,_,_->activeWorkTrail?.refreshMotion()}
+        sc.setOnScrollChangeListener{_,_,_,_,_->activeWorkTrail?.refreshMotion();answerViewer?.update(sc)}
         scroll=sc;setContentView(outer)
         return outer to body
     }
@@ -746,6 +750,7 @@ internal class WorkController(private val host:Activity,private val attachConten
     }
     private fun render(){
         if(awaitingLocalTarget&&page=="detail")return
+        if(page!="detail"){answerViewer?.clear();answerViewer=null}
         val serial=++renderSerial
         val targetPage=page
         val targetTask=selected
@@ -1260,6 +1265,7 @@ internal class WorkController(private val host:Activity,private val attachConten
 
     private fun renderDetail(task:WorkTask){
         detailResultEpoch++
+        answerViewer?.begin(task.id)
         val body:LinearLayout
         if(detailLayoutTask==task.id&&detailBody?.isAttachedToWindow==true){
             body=detailBody!!;body.removeAllViews()
@@ -1302,6 +1308,7 @@ internal class WorkController(private val host:Activity,private val attachConten
             if(index>0)gap(body,16)
             renderTurn(body,turn,turn.id==task.id)
         }
+        answerViewer?.end(scroll)
         updateDetailComposer(task,pendingAddendum(task.id))
     }
 
@@ -1349,7 +1356,16 @@ internal class WorkController(private val host:Activity,private val attachConten
                         else tr("Черновик ответа","Draft response")
                     body.addView(label(draftNote,12f,colors.muted),ww());gap(body,4)
                 }
-                renderWorkAnswer(body,answer)
+                val visual=if(latest)InteractiveReply.work(task,answer) else null
+                if(visual==null)renderWorkAnswer(body,answer) else {
+                    val viewer=answerViewer?:InlineWidgets(this).also{answerViewer=it;it.begin(task.id);if(!resumed)it.pause()}
+                    val before=answer.substring(0,visual.start);val after=answer.substring(visual.end)
+                    if(before.isNotBlank())renderWorkAnswer(body,before)
+                    val key="answer:"+task.id
+                    val holder=FrameLayout(this);body.addView(holder,lp(-1,dp(viewer.heightDp(key))))
+                    viewer.add(key,visual.code,dark,holder)
+                    if(after.isNotBlank())renderWorkAnswer(body,after)
+                }
             }
         }
         renderWorkResults(body,task)

@@ -1,4 +1,8 @@
-# Monolith для Android · 5.0.1 (89), кандидат
+# Monolith для Android · 5.0.2 (90), кандидат
+
+[Жесты, читаемость и интерактивы на Android](MONOLITH_502_RU.md)
+
+## Monolith для Android · 5.0.1 (89), кандидат
 
 [Отмена запросов, память и обработка потока](MONOLITH_501_RU.md)
 

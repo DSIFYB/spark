@@ -247,20 +247,18 @@ internal class InlineWidgets(private val context: Context, private val sparkDefa
             // Retry in place rather than asking the user to reopen the entire
             // chat. Re-run only the same isolated local document after an actual tap.
             slot.host.removeAllViews()
-            val label=Color.parseColor(if(slot.dark)"#B7B7B5" else "#626260")
-            val ink=Color.parseColor(if(slot.dark)"#F1F1EF" else "#191919")
-            val surface=Color.parseColor(if(slot.dark)"#272727" else "#F0F0EE")
-            val outline=Color.parseColor(if(slot.dark)"#414141" else "#DCDCD8")
+            val p=SparkDesignTokens.palette(slot.dark)
+            val label=p.muted;val ink=p.ink;val surface=p.soft;val outline=p.line
             val column=LinearLayout(context).apply{
                 orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER
                 setPadding(px(12),px(6),px(12),px(6))
             }
             column.addView(TextView(context).apply{
                 text=tr("Не удалось показать интерактив. Исходник сохранён.","Could not show the interactive. Source is preserved.")
-                textSize=14f;gravity=Gravity.CENTER;setTextColor(label)
+                textSize=14f;gravity=Gravity.CENTER;setTextColor(label);typeface=SparkTypography.reading(context)
             },LinearLayout.LayoutParams(-1,-2))
             column.addView(Button(context).apply{
-                text=tr("Повторить","Retry");isAllCaps=false;textSize=14f;setTextColor(ink)
+                text=tr("Повторить","Retry");isAllCaps=false;textSize=14f;setTextColor(ink);typeface=SparkTypography.title(context)
                 minHeight=px(48);minimumHeight=px(48);minWidth=px(104)
                 setPadding(px(14),0,px(14),0)
                 background=android.graphics.drawable.RippleDrawable(

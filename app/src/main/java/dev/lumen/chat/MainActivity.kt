@@ -767,6 +767,7 @@ class MainActivity : Activity() {
             SparkGestureNavigation.Action.AGENT->{rememberChatViewport();hideIme();openAgent()}
             SparkGestureNavigation.Action.HISTORY->openHistory()
             SparkGestureNavigation.Action.FILES->openChatFiles()
+            SparkGestureNavigation.Action.DISMISS->return false // only non-editing menu headers can dismiss themselves
             SparkGestureNavigation.Action.MENU->showGestureMenu(owner,root)
         }
         return true
@@ -814,6 +815,24 @@ class MainActivity : Activity() {
         SparkGesturePad(this,surface,gestureDestination(),{action->gestureAction(owner,root,action)}){showGestureMenu(owner,root)}
             .apply{background=tap(Color.TRANSPARENT,14)}
 
+    /** A single stable hint line changes only when direction or readiness changes. */
+    private fun bindGestureHint(pad:SparkGesturePad,hint:TextView,rest:String){
+        hint.text=rest
+        val restInk=hint.currentTextColor
+        pad.onPreview={p->
+            val target=when(p?.action){
+                SparkGestureNavigation.Action.AGENT->tr("Агент","Agent")
+                SparkGestureNavigation.Action.CHAT->tr("Чат","Chat")
+                SparkGestureNavigation.Action.HISTORY->tr("История","History")
+                SparkGestureNavigation.Action.FILES->tr("Файлы","Files")
+                SparkGestureNavigation.Action.DISMISS->tr("Закрыть","Close")
+                else->null
+            }
+            hint.text=if(target==null)rest else if(p?.ready==true)tr("Отпусти: $target","Release: $target") else target
+            hint.setTextColor(if(p?.ready==true)colors.ink else restInk)
+        }
+    }
+
     /** Compact, wide title is a dedicated safe gesture lane, not an
      * interception layer over selectable messages. The one visible more
      * glyph and labelled click are always-available alternative navigation. */
@@ -832,10 +851,9 @@ class MainActivity : Activity() {
         }
         chatHeaderTitle=displayTitle
         names.addView(displayTitle,ww())
-        if(!sub.isNullOrBlank())names.addView(label(sub,11f,colors.muted).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END},ww())
-        names.addView(label(tr("↔ Переключение · ↓ История","↔ Switch · ↓ History"),11f,colors.muted).apply{
-            maxLines=2;ellipsize=TextUtils.TruncateAt.END
-        },ww())
+        val cue=label("",12f,colors.muted).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.END}
+        names.addView(cue,ww())
+        bindGestureHint(pad,cue,sub?.takeIf{it.isNotBlank()}?:tr("↓ История","↓ History"))
         contentRow.addView(names,lp(0,-2,1f))
         if(agentHeader&&resources.configuration.fontScale<=1.3f&&resources.configuration.screenWidthDp>=340){
             headerMascot=agentMascot(agentOperationalState()).also{contentRow.addView(it,lp(dp(32),dp(32)))}
@@ -865,11 +883,16 @@ class MainActivity : Activity() {
             gravity=Gravity.CENTER;setPadding(dp(4),dp(4),dp(4),dp(4))
             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
-        rail.addView(View(this).apply{background=card(colors.muted,2)},lp(dp(28),dp(2)))
-        space(rail,4)
-        rail.addView(label(tr("$current · ↔ Свайп · ↑ Файлы","$current · ↔ Swipe · ↑ Files"),12f,colors.muted,medium()).apply{
-            gravity=Gravity.CENTER;maxLines=2;ellipsize=TextUtils.TruncateAt.END
-        },ww())
+        val toRight=(isAgentChat()!=(resources.configuration.layoutDirection==View.LAYOUT_DIRECTION_RTL))
+        val arrow=if(toRight)"→" else "←"
+        val target=if(isAgentChat())tr("Чат","Chat") else tr("Агент","Agent")
+        val cue=label("",13f,colors.muted,medium()).apply{
+            gravity=Gravity.CENTER;minLines=if(resources.configuration.fontScale>1.3f)2 else 1;maxLines=minLines;ellipsize=TextUtils.TruncateAt.END
+            setPaddingRelative(dp(12),dp(6),dp(12),dp(6))
+            background=card(colors.soft,16)
+        }
+        rail.addView(cue,lp(-2,-2))
+        bindGestureHint(pad,cue,tr("$arrow $target   ·   ↑ Файлы","$arrow $target   ·   ↑ Files"))
         pad.addView(rail,FrameLayout.LayoutParams(-1,-2,Gravity.CENTER))
         pad.contentDescription=tr("$current. Меню навигации. Нажмите, чтобы открыть меню.",
             "$current. Navigation menu. Activate to open menu.")
@@ -1351,7 +1374,10 @@ class MainActivity : Activity() {
         val answer=WorkFollowupContext.visibleAnswer(task)
         if(answer.isNotBlank()){
             space(tools,6)
-            WorkAnswerRenderer.add(this,tools,answer,darkMode,fontSize().toFloat(),fontStyle()=="book",
+            val visual=InteractiveReply.work(task,answer)
+            if(visual!=null){
+                addMarkdown(tools,answer,"work-"+task.id,true,false,strictSpatial=true)
+            }else WorkAnswerRenderer.add(this,tools,answer,darkMode,fontSize().toFloat(),fontStyle()=="book",
                 answerFont(),colors.ink,colors.muted,colors.soft,::copyText)
         }
         val open=task.openQuestion
@@ -1708,11 +1734,11 @@ class MainActivity : Activity() {
     private fun answerFont()=if(fontStyle()=="book") serif else readingSans
     /** One focusable action per row. Suggestions only populate the current editor. */
     private fun startRow(symbol:String,title:String,action:()->Unit)=row().apply {
-        minimumHeight=dp(60);background=tap(colors.surface,18)
+        minimumHeight=dp(56);background=tap(colors.surface,16)
         setPaddingRelative(dp(12),dp(10),dp(13),dp(10))
         isFocusable=true;contentDescription=title
-        addView(decorative(symbol).apply{glyphColor=colors.ink;background=card(colors.soft,12)},lp(dp(36),dp(36)))
-        addView(label(title,15f,colors.ink,medium()).apply{
+        addView(decorative(symbol).apply{glyphColor=colors.ink;background=card(colors.soft,10)},lp(dp(36),dp(36)))
+        addView(label(title,16f,colors.ink,medium()).apply{
             setPaddingRelative(dp(10),0,dp(8),0)
             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
         },lp(0,-2,1f))
@@ -1843,7 +1869,7 @@ class MainActivity : Activity() {
                 val localChart=LocalAffineChart.matchesReply(unsaved.thread.messages,unsaved.text)
                 val refs=addMarkdown(story,unsaved.text,"unsaved-${unsaved.id}",widgetExpected,sourceOnly,
                     bindings.mapValues{WebCitationEvidence.label(it.value,bindings)},bindings,
-                    chartExpected=localChart||OptionalNativeChart.requested(unsaved.thread.messages),inspectChart=localChart)
+                    chartExpected=localChart||OptionalNativeChart.requested(unsaved.thread.messages),inspectChart=localChart,strictSpatial=ChatCapabilities.spatialRequest(unsaved.thread.messages.lastOrNull()?.text.orEmpty()))
                 val actions=row()
                 actions.addView(icon("copy",tr("Копировать несохранённый ответ","Copy unsaved answer"),tint=colors.muted){copyText(unsaved.text)},lp(dp(48),dp(48)))
                 if(!chat.temporary)actions.addView(icon("note",tr("Исходник и рабочее пространство","Source and workspace"),tint=colors.muted){openAnswerWorkspace(unsaved.text,widgetExpected,sourceOnly)},lp(dp(48),dp(48)))
@@ -2141,7 +2167,7 @@ class MainActivity : Activity() {
             fun showAnswer(){
                 val localChart=msg.answerPassport==null&&LocalAffineChart.matchesReply(preceding,msg.text)
                 cited.addAll(addMarkdown(parent,msg.text,msg.id,widgetExpected,sourceOnly,citationLabels,bindings,smoothReply,
-                    chartExpected=localChart||OptionalNativeChart.requested(preceding),inspectChart=localChart))
+                    chartExpected=localChart||OptionalNativeChart.requested(preceding),inspectChart=localChart,strictSpatial=ChatCapabilities.spatialRequest(preceding.lastOrNull()?.text.orEmpty())))
             }
             fun textForCopy()=CitationPresentation.markdown(msg.text,citationLabels,widgetExpected,
                 unavailable=tr("источник недоступен","source unavailable"),projectUnknown=!sourceOnly).text
@@ -2575,10 +2601,10 @@ class MainActivity : Activity() {
         val area=SparkImagePresentation.fit(receipt.width,receipt.height,maxWidth,dp(360))
         // The picture itself always fits without clipping or stretching. An
         // unusually thin PNG keeps an independent reachable controls row.
-        val panelWidth=maxOf(area.width,dp(144)).coerceAtMost(maxWidth)
+        val panelWidth=maxOf(area.width,dp(192)).coerceAtMost(maxWidth)
         val panel=vbox().apply{background=card(colors.surface,18);clipToOutline=true}
-        val size=label("PNG · ${receipt.width} × ${receipt.height}",12f,colors.muted,medium()).apply{
-            gravity=Gravity.CENTER_VERTICAL;maxLines=2;ellipsize=TextUtils.TruncateAt.END
+        val size=label("PNG · ${receipt.width} × ${receipt.height}",13f,colors.muted,medium()).apply{
+            gravity=Gravity.CENTER_VERTICAL;maxLines=3;ellipsize=TextUtils.TruncateAt.END; fontFeatureSettings="tnum"
         }
         fun open(){
             if(!currentGeneratedImage(target,receipt))return
@@ -2595,7 +2621,7 @@ class MainActivity : Activity() {
             setOnClickListener{open()}
         }
         panel.addView(image,lp(area.width,area.height).apply{gravity=Gravity.CENTER_HORIZONTAL})
-        val footer=row().apply{setPaddingRelative(dp(8),0,0,0);gravity=Gravity.CENTER_VERTICAL}
+        val footer=row().apply{setPaddingRelative(dp(12),0,dp(2),0);gravity=Gravity.CENTER_VERTICAL;setBackgroundColor(colors.soft)}
         size.apply{
             isFocusable=true
             minHeight=dp(48)
@@ -2758,20 +2784,47 @@ class MainActivity : Activity() {
     }
 
     private fun addCodeBlock(parent:LinearLayout,header:String,source:String){
-        val code=vbox().apply{background=card(colors.soft,14);setPadding(dp(10),0,dp(8),dp(6))}
+        val code=vbox().apply{background=card(colors.soft,16);setPadding(dp(12),0,dp(8),dp(12))}
         val tools=row()
-        tools.addView(label(header.ifBlank{tr("Код","Code")},12f,colors.muted,medium()),lp(0,-2,1f))
+        tools.addView(decorative("code").apply{glyphColor=colors.muted},lp(dp(24),dp(24)))
+        hspace(tools,6)
+        tools.addView(label(header.ifBlank{tr("Код","Code")},13f,colors.ink,medium()),lp(0,-2,1f))
         tools.addView(icon("copy",tr("Копировать код","Copy code"),tint=colors.muted){copyText(source)},lp(dp(48),dp(48)))
         code.addView(tools,ww())
         val scroll=android.widget.HorizontalScrollView(this).apply{
             isFillViewport=true;overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS
             contentDescription=tr("Код, прокрутка по горизонтали","Code, horizontal scrolling")
         }
-        scroll.addView(label(source,13f,face=SparkTypography.mono(this@MainActivity)).apply{
-            setTextIsSelectable(true);setHorizontallyScrolling(true)
-        },ViewGroup.LayoutParams(-2,-2))
+        val excerpt=SourceExcerpt.fold(source)
+        val sourceView=label(excerpt?:source,13f,face=SparkTypography.mono(this@MainActivity)).apply{
+            setTextIsSelectable(true);setHorizontallyScrolling(true);setLineSpacing(dp(2).toFloat(),1.06f)
+        }
+        scroll.addView(sourceView,ViewGroup.LayoutParams(-2,-2))
         code.addView(scroll,ww())
+        if(excerpt!=null){
+            var expanded=false
+            lateinit var flip:TextView
+            flip=buttonLink(tr("Показать весь код","Show full code")){
+                expanded=!expanded;sourceView.text=if(expanded)source else excerpt
+                flip.text=if(expanded)tr("Свернуть код","Collapse code") else tr("Показать весь код","Show full code")
+            }
+            code.addView(flip,ww())
+        }
         parent.addView(code,ww());space(parent,5)
+    }
+
+    /** Explicit preview only; reuse the offline renderer and release on dismiss. */
+    private fun previewReplyDocument(source:String){
+        if(!resumed||page!="chat"||!InteractiveReply.localDocument(source))return
+        val viewer=InlineWidgets(this)
+        val holder=FrameLayout(this);val id="reply-preview"
+        val body=vbox().apply{addView(holder,lp(-1,dp(viewer.heightDp(id))))}
+        val sc=ScrollView(this).apply{addView(body,ViewGroup.LayoutParams(-1,-2))}
+        viewer.begin(id);viewer.add(id,source,darkMode,holder);inlineWidgets.pause()
+        val shown=dialog().setTitle(tr("Предпросмотр","Preview")).setView(sc)
+            .setNegativeButton(tr("Закрыть","Close"),null)
+            .setOnDismissListener{viewer.clear();if(resumed&&page=="chat")inlineWidgets.resume(threadScroll)}.show()
+        sc.post{if(shown.isShowing){viewer.end(sc);viewer.resume(sc)}}
     }
 
     private fun addWidgetStatus(parent:LinearLayout,message:String){
@@ -2781,7 +2834,7 @@ class MainActivity : Activity() {
     private fun addMarkdown(parent:LinearLayout,text:String,messageId:String,widgetExpected:Boolean=false,sourceOnly:Boolean=false,
                             citationLabels:Map<String,String> = emptyMap(),
                             citationBindings:Map<String,WebSource> = emptyMap(),
-                            smoothReply:SavedReplyReveal?=null,chartExpected:Boolean=false,inspectChart:Boolean=false):Set<String>{
+                            smoothReply:SavedReplyReveal?=null,chartExpected:Boolean=false,inspectChart:Boolean=false,strictSpatial:Boolean=false):Set<String>{
         val citations=linkedSetOf<String>()
         fun prose(raw:String,reveal:SavedReplyReveal?=null){
             val part=CitationPresentation.prose(raw,if(sourceOnly)emptyMap() else citationLabels,
@@ -2807,6 +2860,7 @@ class MainActivity : Activity() {
             }
         }
         val matches=WidgetProtocol.responseBlocks(text,widgetExpected,sourceOnly)
+        val only=if(strictSpatial)InteractiveReply.single(text) else null
         val seenCharts=HashSet<NativeChartProtocol.Chart>()
         var offset=0
         matches.forEach{block->
@@ -2821,7 +2875,11 @@ class MainActivity : Activity() {
                     else parent.addView(plot,ww())
                 }
             }else if(widget){
-                if(!block.closed||block.code.isBlank())addWidgetStatus(parent,WidgetProtocol.INCOMPLETE)
+                if(!block.closed||block.code.isBlank())addWidgetStatus(parent,tr("Интерактив не завершён","Interactive is incomplete"))
+                else if(strictSpatial&&only?.start!=block.start){
+                    addWidgetStatus(parent,tr("Предпросмотр недоступен. Нужен один автономный HTML или SVG.","Preview unavailable. One self-contained HTML or SVG is required."))
+                    addCodeBlock(parent,block.header,block.code)
+                }
                 else if(WidgetProtocol.renderableHtml(block.code)&&InlineWidgetMarkup.supported(block.code))
                     {
                     addInlineWidget(parent,block.code,if(block.raw&&block.start==0)"$messageId:raw" else "$messageId:${block.start}")
@@ -2833,8 +2891,14 @@ class MainActivity : Activity() {
                         parent.addView(exportRow,ww())
                     }
                 }
-                else addWidgetStatus(parent,"Интерактив недоступен")
-            }else addCodeBlock(parent,block.header,block.code)
+                else addWidgetStatus(parent,tr("Интерактив недоступен","Interactive unavailable"))
+            }else {
+                addCodeBlock(parent,block.header,block.code)
+                if(!sourceOnly&&!widgetExpected&&matches.size==1&&block.closed&&
+                    block.header.trim().lowercase(java.util.Locale.ROOT) in setOf("html","html5","svg")&&InteractiveReply.localDocument(block.code)){
+                    parent.addView(buttonLink(tr("Предпросмотр","Preview")){previewReplyDocument(block.code)},lp(-2,-2))
+                }
+            }
             offset=block.end
         }
         if(matches.isEmpty()){
@@ -3150,7 +3214,12 @@ class MainActivity : Activity() {
             }
         }
         imageRouteChip=imageRoute;selections.addView(imageRoute,lp(-2,dp(48)))
-        panel.addView(selections,ww())
+        val selectedTools=android.widget.HorizontalScrollView(this).apply{
+            isHorizontalScrollBarEnabled=false;isFillViewport=false
+            overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            addView(selections,ViewGroup.LayoutParams(-2,-2))
+        }
+        panel.addView(selectedTools,ww())
         renderChatModeBadge(forceSkillReload=true)
         // One attention reaction per actual input session; neither the request
         // text nor per-keystroke data is passed to the mascot.
@@ -3251,8 +3320,8 @@ class MainActivity : Activity() {
         val stale=choice?.route is ImageRoute.Edit&&chat!=null&&ExplicitImageMode.latest(chat)!=choice.route
         val modeLabel=when{
             stale||choice?.route==ImageRoute.Unavailable->tr("Источник недоступен","Source unavailable")
-            choice?.route is ImageRoute.Edit->tr("Правка последней","Edit latest")
-            choice?.route==ImageRoute.New->tr("Новое","New")
+            choice?.route is ImageRoute.Edit->tr("Правка картинки","Edit image")
+            choice?.route==ImageRoute.New->tr("Новая картинка","New image")
             else->tr("Выключено","Off")
         }
         val enabled=choice!=null
@@ -3265,9 +3334,9 @@ class MainActivity : Activity() {
         }
         imageRouteChip?.apply{
             visibility=if(enabled)View.VISIBLE else View.GONE
-            text="$modeLabel ▾"
             val canSwitch=choice?.route!=ImageRoute.New||chat?.let{ExplicitImageMode.latest(it) is ImageRoute.Edit}==true
-            isEnabled=enabled&&canSwitch;alpha=if(isEnabled)1f else .65f
+            text=if(canSwitch)"$modeLabel ▾" else modeLabel
+            isEnabled=enabled&&canSwitch;alpha=if(isEnabled)1f else .82f
             contentDescription="Image: $modeLabel"+if(canSwitch)tr(". Нажми, чтобы выбрать другой вариант.",". Tap to change the route.")else ""
             tooltipText=contentDescription
         }
@@ -3427,6 +3496,13 @@ class MainActivity : Activity() {
         }
         val header=row().apply{minimumHeight=dp(48);setPadding(dp(4),0,0,0)}
         header.addView(label(tr("Файлы чата","Chat files"),20f,face=headingFace()).apply{accessibilityHeadingCompat()},lp(0,-2,1f))
+        // Use the very same picker as the composer; never attach or transmit
+        // without the user choosing a file. Guard stale panes and busy jobs.
+        header.addView(icon("plus",tr("Прикрепить файл","Attach file"),tint=colors.ink){
+            if(drawer===overlay&&active?.id==owner&&!localBusy()&&!inFlight(owner)){
+                closeDrawer(false);pickAttachment()
+            }
+        },lp(dp(48),dp(48)))
         header.addView(icon("close",tr("Закрыть файлы","Close files"),tint=colors.muted){closeDrawer()},lp(dp(48),dp(48)))
         pane.addView(header,ww());space(pane,4)
         val scroll=ScrollView(this).apply{isFillViewport=false;overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS}
@@ -3450,7 +3526,7 @@ class MainActivity : Activity() {
             }
             val workFiles=linkedWork(chat).flatMap{it.turns}.sortedByDescending{it.updatedAt}
             val hasWorkFiles=workFiles.any{it.files.isNotEmpty()||it.artifacts.isNotEmpty()||it.codingMode}
-            if(entries.isEmpty()&&!hasWorkFiles)list.addView(label(tr("В этом чате пока нет файлов.","No files in this chat yet."),14f,colors.muted).apply{
+            if(entries.isEmpty()&&!hasWorkFiles)list.addView(label(tr("Пока пусто. Нажми +, чтобы прикрепить первый файл.","No files yet. Tap + to attach a file."),14f,colors.muted).apply{
                 setPadding(dp(6),dp(18),dp(6),dp(8))
             },ww())
             for(entry in entries.take(limit)){
@@ -3468,8 +3544,8 @@ class MainActivity : Activity() {
                     isFocusable=true;contentDescription=displayName+". "+detail
                     addView(decorative(if(entry is ChatFileRef.Uploaded)"attachment"else "note").apply{glyphColor=colors.muted},lp(dp(32),dp(36)))
                     val names=vbox().apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS}
-                    names.addView(label(displayName,15f).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END},ww())
-                    names.addView(label(detail,12f,colors.muted),ww())
+                    names.addView(label(displayName,15f,colors.ink,medium()).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END},ww())
+                    names.addView(label(detail,13f,colors.muted),ww())
                     addView(names,lp(0,-2,1f))
                     setOnClickListener{
                         val current=active?.takeIf{it.id==owner}?.let(::displayedChat)
@@ -3655,7 +3731,7 @@ class MainActivity : Activity() {
                     addView(decorative(kind),lp(dp(28),dp(32)));hspace(this,6)
                     val names=vbox()
                     names.addView(label(title,14f,face=medium()),ww())
-                    names.addView(label(detail,12f,colors.muted),ww())
+                    names.addView(label(detail,13f,colors.muted),ww())
                     addView(names,lp(0,-2,1f));addView(decorative("chevron"),lp(dp(22),dp(30)))
                     setOnClickListener{action()}
                 }
@@ -3736,7 +3812,7 @@ class MainActivity : Activity() {
         if(active?.temporary!=true)pane.addView(projectRow,ww())
         pane.addView(searchRow,ww())
         space(pane,8)
-        pane.addView(label(tr("История","History"),12f,colors.muted,medium()).apply{
+        pane.addView(label(tr("История","History"),13f,colors.muted,medium()).apply{
             setPadding(dp(4),dp(3),dp(4),dp(3));accessibilityHeadingCompat()
         },ww())
         val sc=ScrollView(this).apply{isFillViewport=true;overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS}
@@ -3878,7 +3954,7 @@ class MainActivity : Activity() {
                     setOnLongClickListener{chatMenu(chat);true}
                 }
                 if(chat.chatPinned)open.addView(decorative("pin"),lp(dp(20),dp(40)))
-                val title=label(chat.title,14f,face=if(currentChat||chat.chatPinned)medium() else readingSans).apply{
+                val title=label(chat.title,15f,face=if(currentChat||chat.chatPinned)medium() else readingSans).apply{
                     maxLines=if(resources.configuration.fontScale>1.3f)2 else 1;ellipsize=TextUtils.TruncateAt.END;gravity=Gravity.CENTER_VERTICAL;minHeight=dp(48)
                     importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }
@@ -3893,7 +3969,7 @@ class MainActivity : Activity() {
                 if(!isRunning&&chat.id !in invalidating)item.addView(icon("more",tr("Действия с чатом «","Actions for chat “")+chat.title+tr("»","”"),tint=colors.muted){chatMenu(chat)},lp(dp(48),dp(48)))
                 items.addView(item,ww())
             }
-            if(sorted.size>visible.size)items.addView(buttonLink("Показать ещё (${sorted.size-visible.size})"){
+            if(sorted.size>visible.size)items.addView(buttonLink(tr("Показать ещё (${sorted.size-visible.size})","Show more (${sorted.size-visible.size})")){
                 visibleLimit=(visibleLimit+100).coerceAtMost(sorted.size);render(search.text.toString())
             },ww())
             sc.post{if(drawer===overlay&&lastQuery==query)sc.scrollTo(0,oldOffset)}
@@ -4283,11 +4359,11 @@ class MainActivity : Activity() {
         if(projectMutationBlocked(id))return
         val project=projects.firstOrNull{it.id==id} ?:return
         if(project.files.size>=20){toast("До 20 файлов в проекте");return}
-        if(pendingChatImportId!=null||pendingProjectImportId!=null){toast("Выбор файла уже открыт");return}
+        if(pendingChatImportId!=null||pendingProjectImportId!=null){toast(tr("Выбор файла уже открыт","File picker is already open"));return}
         pendingProjectImportId=id
         val launchIntent=Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="*/*"}
         try{startActivityForResult(launchIntent,74)}
-        catch(_:Exception){pendingProjectImportId=null;toast("Не нашла приложение для выбора файла")}
+        catch(_:Exception){pendingProjectImportId=null;toast(tr("Не удалось открыть выбор файла","Could not open the file picker"))}
     }
 
     private fun importProjectFile(id:String,uri:android.net.Uri){
@@ -4336,9 +4412,9 @@ class MainActivity : Activity() {
             if(Build.VERSION.SDK_INT>=30)stateDescription=if(selected)tr("Выбрано","Selected") else null
             contentDescription=listOfNotNull(title,detail).joinToString(". ")
             val names=vbox().apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS}
-            names.addView(label(title,15f,colors.ink,face=if(selected)medium() else sans),ww())
+            names.addView(label(title,16f,colors.ink,face=if(selected)medium() else sans),ww())
             if(!detail.isNullOrBlank()){
-                space(names,2);names.addView(label(detail,12.5f,colors.muted),ww())
+                space(names,2);names.addView(label(detail,13f,colors.muted),ww())
             }
             addView(names,lp(0,-2,1f))
             addView(SettingsSelectionMark(this@MainActivity,selectedInk).apply{update(selected)},lp(dp(SettingsLayout.INDICATOR_DP),dp(SettingsLayout.INDICATOR_DP)))
@@ -4391,7 +4467,23 @@ class MainActivity : Activity() {
             },lp(0,-2,1f))
             top.addView(icon("close",tr("Закрыть","Close"),tint=colors.muted){dlg.dismiss()},lp(dp(48),dp(48)))
             val body=vbox()
-            body.addView(top,ww())
+            // Only dismissal-safe lists get a handle. Never attach a listener to
+            // the list, text input, destructive confirmation or editable content.
+            if(gestureNavigationHere()&&labels!=null&&contentView==null&&positive==null&&negative==null&&neutral==null){
+                val handle=SparkGesturePad(this@MainActivity,SparkGestureNavigation.Surface.SHEET,gestureDestination(),{a->
+                    if(a==SparkGestureNavigation.Action.DISMISS&&dlg.isShowing){dlg.dismiss();true}else false
+                }){dlg.dismiss()}
+                handle.background=tap(colors.soft,16)
+                val headerRow=row().apply{setPaddingRelative(dp(8),dp(3),dp(6),dp(3))
+                    importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS}
+                val hint=label(title,18f,colors.ink,headingFace()).apply{minLines=2;maxLines=2;ellipsize=TextUtils.TruncateAt.END}
+                headerRow.addView(hint,lp(0,-2,1f))
+                headerRow.addView(decorative("close").apply{glyphColor=colors.muted},lp(dp(24),dp(32)))
+                handle.addView(headerRow,FrameLayout.LayoutParams(-1,-2,Gravity.CENTER_VERTICAL))
+                bindGestureHint(handle,hint,title)
+                handle.contentDescription=tr("$title. Закрыть меню","$title. Close menu")
+                sheet.addView(SparkGestureLane(this@MainActivity,handle),ww())
+            }else body.addView(top,ww())
             if(message.isNotBlank()){
                 body.addView(label(message,13.5f,colors.muted).apply{setPadding(dp(3),dp(3),dp(3),dp(9))},ww())
             }
@@ -4502,12 +4594,12 @@ class MainActivity : Activity() {
         option.addView(decorative(kind).apply{visualScale=.98f},lp(dp(SettingsLayout.ICON_SLOT_DP),dp(SettingsLayout.ICON_SLOT_DP)))
         hspace(option,SettingsLayout.ROW_ICON_GAP_DP)
         val name=vbox().apply{importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS}
-        name.addView(label(title,15f,if(enabled)colors.ink else colors.muted,medium()).apply{
+        name.addView(label(title,16f,if(enabled)colors.ink else colors.muted,medium()).apply{
             setLineSpacing(0f,SparkDesignTokens.Type.UI_LINE_MULTIPLIER)
         },ww())
         if(detail.isNotBlank()){
             space(name,2)
-            name.addView(label(detail,12.5f,colors.muted).apply{setLineSpacing(0f,SparkDesignTokens.Type.UI_LINE_MULTIPLIER)},ww())
+            name.addView(label(detail,13f,colors.muted).apply{setLineSpacing(0f,SparkDesignTokens.Type.UI_LINE_MULTIPLIER)},ww())
         }
         option.addView(name,lp(0,-2,1f))
         return option
@@ -5881,14 +5973,14 @@ class MainActivity : Activity() {
         val chat=active ?:return
         if(chat.temporary)return
         if(inFlight(chat.id))return
-        if(chat.draftAttachments.size>=4){toast("До четырёх вложений в сообщении");return}
-        if(pendingChatImportId!=null||pendingProjectImportId!=null){toast("Выбор файла уже открыт");return}
+        if(chat.draftAttachments.size>=4){toast(tr("До четырёх вложений в сообщении","Up to four attachments per message"));return}
+        if(pendingChatImportId!=null||pendingProjectImportId!=null){toast(tr("Выбор файла уже открыт","File picker is already open"));return}
         pendingChatImportId=chat.id
         val launchIntent=Intent(Intent.ACTION_OPEN_DOCUMENT).apply{
             addCategory(Intent.CATEGORY_OPENABLE);type="*/*"
         }
         try {startActivityForResult(launchIntent,73)}
-        catch (_:Exception){pendingChatImportId=null;toast("Не нашла приложение для выбора файла")}
+        catch (_:Exception){pendingChatImportId=null;toast(tr("Не удалось открыть выбор файла","Could not open the file picker"))}
     }
     @Deprecated("Compatibility with Framework document picker")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {

@@ -28,7 +28,7 @@ fun main(){
     check(!SparkGestureNavigation.lane(320,150,48).safeForSwipes)
     println("PASS 1 opt-in, Chat/Agent-only, temporary fallback, real-width 320/411 and larger system-edge guard")
 
-    for(surface in Surface.entries){
+    for(surface in listOf(Surface.HEADER,Surface.DOCK)){
         check(session(surface,Destination.CHAT).finish(-60f,0f,false)==Action.AGENT)
         check(session(surface,Destination.AGENT).finish(60f,0f,false)==Action.CHAT)
         check(session(surface,Destination.CHAT).finish(60f,0f,false)==null)

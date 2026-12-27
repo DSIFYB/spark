@@ -79,11 +79,11 @@ internal class SparkActivityTrailView(
         importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_YES
     }
     private val headerIcon=TrailIcon(context,ink,muted,line,motionAllowed)
-    private val title=label(13.5f,SparkDesignTokens.Type.PROGRESS_WEIGHT,muted).apply{
+    private val title=label(14f,SparkDesignTokens.Type.PROGRESS_WEIGHT,muted).apply{
         importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO
     }
-    private val clock=label(11.5f,550,muted).apply{
-        maxLines=1;visibility=GONE;setPadding(dp(7),0,dp(2),0)
+    private val clock=label(12.5f,550,muted).apply{
+        fontFeatureSettings="tnum";maxLines=1;visibility=GONE;setPadding(dp(7),0,dp(2),0)
         importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     // A native glyph instead of a stroked Unicode arrow that has a different
@@ -190,26 +190,26 @@ internal class SparkActivityTrailView(
         detail.removeAllViews()
         timelineActive=null
         val window=SparkActivityTrail.window(steps)
-        if(window.hidden>0)detail.addView(label(11.5f,550,muted).apply{
+        if(window.hidden>0)detail.addView(label(12.5f,550,muted).apply{
             text=tr("Ранее в цепочке: ${window.hidden}","Earlier steps: ${window.hidden}")
             setPadding(dp(30),dp(4),0,dp(3))
         },lp(-1,-2))
         window.steps.forEachIndexed { index,step->
-            val entry=row().apply{minimumHeight=dp(31)}
+            val entry=row().apply{minimumHeight=dp(34)}
             val active=busy&&step.mark==SparkActivityTrail.Mark.ACTIVE
             val icon=TrailIcon(context,ink,muted,line,motionAllowed,index>0,index<window.steps.lastIndex).apply{
                 bind(step.kind,step.mark,active,active)
             }
             if(active)timelineActive=icon
             entry.addView(icon,lp(dp(30),-1))
-            entry.addView(label(13f,if(active)SparkDesignTokens.Type.PROGRESS_WEIGHT else 550,if(active)ink else muted).apply{
+            entry.addView(label(14f,if(active)SparkDesignTokens.Type.PROGRESS_WEIGHT else 550,if(active)ink else muted).apply{
                 text=step.label(english);setPadding(0,dp(4),0,dp(4))
             },lp(0,-2,1f))
             val at=step.at;val first=window.firstAt
             if(at!=null&&first!=null&&at>=first){
                 val time=SparkActivityTrail.elapsed((at-first)/1000L,english)
-                entry.addView(label(11f,500,muted).apply{
-                    maxLines=1;text=time
+                entry.addView(label(12f,500,muted).apply{
+                    fontFeatureSettings="tnum";maxLines=1;text=time
                     setPadding(dp(5),0,0,0)
                     importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO
                 },lp(-2,-2))
