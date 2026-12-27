@@ -193,6 +193,50 @@ object ApiClient {
         transport.streamNative(config,model,messages,reasoningEffort,temperature,call,mode,onInfo,onCalls,onDelta)
 }
 
+/** One-shot fixed-length request. Keep binary snapshots, never a giant Base64 JSON string.
+ * The private random marker is checked for exact multiplicity before opening HTTP. */
+private class UploadBody(json:String, marker:String, private val images:MutableList<ByteArray>){
+    private val parts=ArrayList<ByteArray>()
+    val size:Int
+    init {
+        var start=0
+        for(image in images){
+            val pos=json.indexOf(marker,start)
+            require(pos>=start)
+            parts.add(json.substring(start,pos).toByteArray())
+            start=pos+marker.length
+        }
+        require(images.isEmpty()||json.indexOf(marker,start)<0)
+        parts.add(json.substring(start).toByteArray())
+        val total=parts.sumOf{it.size.toLong()}+images.sumOf{4L*((it.size+2)/3)}
+        require(total<=Int.MAX_VALUE)
+        size=total.toInt()
+    }
+    fun writeTo(out:java.io.OutputStream,call:ApiCall){
+        // 48 KiB is divisible by 3. Only the last chunk of each image is padded.
+        val step=48*1024
+        try{
+            for(i in parts.indices){
+                val part=parts[i]
+                for(at in part.indices step step){
+                    call.check()
+                    out.write(part,at,minOf(step,part.size-at))
+                }
+                if(i==images.size)break
+                val image=images[i]
+                for(at in image.indices step step){
+                    call.check()
+                    out.write(Base64.getEncoder().encode(image.copyOfRange(at,minOf(at+step,image.size))))
+                }
+            }
+            call.check()
+        }finally{
+            parts.clear()
+            images.clear()
+        }
+    }
+}
+
 internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection) {
     fun listModels(config: ApiConfig, call: ApiCall = ApiCall()): List<ModelInfo> =
         request(config, "models", call, operation=SparkApiDiagnostics.Operation.MODELS) { connection, _ ->
@@ -303,6 +347,8 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
             payload.put("temperature", temperature)
         }
         val arr = JSONArray()
+        val images=ArrayList<ByteArray>()
+        val marker=if(messages.any{it.images.isNotEmpty()})java.util.UUID.randomUUID().toString() else ""
         var bytes = 0L
         for (msg in messages) {
             call.check()
@@ -324,9 +370,9 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
                     if (image.bytes.size > maxImageBytes || bytes > maxTotalImageBytes) {
                         throw ApiException("Изображения слишком большие для одного запроса.")
                     }
-                    val encoded = Base64.getEncoder().encodeToString(image.bytes)
+                    images.add(image.bytes.copyOf())
                     parts.put(JSONObject().put("type", "image_url").put("image_url",
-                        JSONObject().put("url", "data:$mime;base64,$encoded")))
+                        JSONObject().put("url", "data:$mime;base64,$marker")))
                 }
                 parts
             }
@@ -343,7 +389,10 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
             arr.put(encoded)
         }
         payload.put("messages", arr)
-        val serialized = payload.toString().toByteArray(Charsets.UTF_8)
+        call.check()
+        val serialized = UploadBody(payload.toString(),marker,images)
+        payload.remove("messages")
+        call.check()
         val info=ApiInfoAccumulator(payload,config.apiKey.trim(),onInfo)
         return request(config, "chat/completions", call, serialized,postReadTimeout,operation,model,
             inspectReasoningRejection=payload.has("reasoning_effort"),
@@ -362,11 +411,13 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
                 if(calls.any{it.name !in advertisedTools})
                     invalidNativeFrame("API запросил инструмент, который не был доступен в этом запросе.")
                 calls.forEach{SparkApiDiagnostics.tool(ticket,SparkApiDiagnostics.ToolPhase.RETURNED_BY_MODEL,it.name)}
-                onCalls(calls)
+                call.check();onCalls(calls);call.check()
             }
             // HTTP success confirms that this exact serialized request was accepted.
             runCatching{onProviderEvent(false)}
+            call.check()
             info.accepted()
+            call.check()
             val jsonDelivery=connection.contentType.orEmpty().contains("json", ignoreCase = true)
             SparkApiDiagnostics.responseFormat(ticket,jsonDelivery)
             fun observeMetadata(obj:JSONObject){
@@ -379,13 +430,13 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
                     (message?.opt("reasoning_content") as? String)?.isNotBlank()==true
                 SparkApiDiagnostics.frame(ticket,choice?.opt("finish_reason") as? String,reasoning)
             }
-            fun observedText(text:String){SparkApiDiagnostics.textChunk(ticket,text.length);onDelta(text)}
+            fun observedText(text:String){call.check();SparkApiDiagnostics.textChunk(ticket,text.length);onDelta(text);call.check()}
             connection.inputStream.use { input ->
                 if (jsonDelivery) {
                     // A minority of compatible providers respond with one normal JSON completion.
                     val response = readJson(consumeJson(input, call))
                     observeMetadata(response)
-                    runCatching{onProviderEvent(true)}
+                    runCatching{onProviderEvent(true)};call.check()
                     if (response.has("error") && !response.isNull("error")) {
                         throw ApiException("API вернул ошибку генерации.",interruption=ApiInterruption.PROVIDER_TERMINATED)
                     }
@@ -418,7 +469,7 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
                     val accumulator=if(mode!=null)NativeToolContract.Accumulator()else null
                     val usage=parseStream(input,call,::observedText,{obj,reportedUsage->
                         observeMetadata(obj)
-                        runCatching{onProviderEvent(true)}
+                        runCatching{onProviderEvent(true)};call.check()
                         SparkApiDiagnostics.usage(ticket,reportedUsage)
                         info.receive(obj,reportedUsage)
                     },accumulator)
@@ -434,7 +485,7 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
     }
 
     private fun <T> request(
-        config:ApiConfig,route:String,call:ApiCall,body:ByteArray?=null,postReadTimeout:Int=180_000,
+        config:ApiConfig,route:String,call:ApiCall,body:UploadBody?=null,postReadTimeout:Int=180_000,
         operation:SparkApiDiagnostics.Operation,model:String?=null,
         inspectReasoningRejection:Boolean=false,onBegin:(SparkApiDiagnostics.Ticket)->Unit={},
         read:(HttpURLConnection,SparkApiDiagnostics.Ticket?)->T
@@ -462,7 +513,7 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
         config: ApiConfig,
         route: String,
         call: ApiCall,
-        body: ByteArray?,
+        body: UploadBody?,
         postReadTimeout:Int,
         ticket:SparkApiDiagnostics.Ticket?,
         inspectReasoningRejection:Boolean,
@@ -491,7 +542,8 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
                 http.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 http.setFixedLengthStreamingMode(body.size)
                 call.check()
-                http.outputStream.use { it.write(body) }
+                http.outputStream.use { body.writeTo(it,call) }
+                call.check()
             }
             val status = http.responseCode
             call.check()
@@ -548,6 +600,8 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
         var done = false
         var eventType = ""
         var firstLine = true
+        var wireChars=0L
+        var outputChars=0
         // Native compatible SSE can emit an empty formatting delta before a call.
         // Hold only bounded leading whitespace; never accept actual mixed prose.
         val pendingNativeWhitespace=StringBuilder()
@@ -581,6 +635,8 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
                 (rawDelta!=null&&rawDelta!=JSONObject.NULL&&delta==null||hasUnexpectedNativeContent(delta)))
                 native.sawUnexpectedContent=true
             val text=contentText(delta?.opt("content"))
+            if(text.length>maxJsonChars-outputChars)throw ApiException("Ответ API слишком большой.")
+            outputChars+=text.length
             val finishReason=providerFinishReason(choice)
             if(terminalReason!=null){
                 // A compatible gateway may append usage/metadata, but may
@@ -625,6 +681,8 @@ internal class OpenAiTransport(private val openHttp: (URL) -> HttpURLConnection)
             while (!done) {
                 call.check()
                 val raw = reader.readLine() ?: break
+                wireChars+=raw.length+1L
+                if(wireChars>64L*1024*1024)throw ApiException("Поток API слишком большой.")
                 val line = if (firstLine) raw.removePrefix("\uFEFF") else raw
                 firstLine = false
                 val colon = line.indexOf(':')

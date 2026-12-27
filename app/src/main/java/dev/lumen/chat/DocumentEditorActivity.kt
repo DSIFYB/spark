@@ -651,6 +651,7 @@ class DocumentEditorActivity:Activity(){
     }
     private var lastQuery=""
     private var searchTicket=0
+    private var searchJob:java.util.concurrent.Future<*>?=null
     private fun findText(){
         if(!editable())return
         val field=EditText(this).apply{
@@ -668,7 +669,8 @@ class DocumentEditorActivity:Activity(){
                 val raw=text()
                 val stamp=revision
                 val ticket=++searchTicket
-                worker.execute{
+                searchJob?.cancel(true)
+                searchJob=worker.submit{
                     val hit=DocumentFind.next(raw,query,from)
                     main{
                         if(ticket!=searchTicket||stamp!=revision||!editable()||text()!=raw)return@main
@@ -909,5 +911,5 @@ class DocumentEditorActivity:Activity(){
             .setPositiveButton(tr("Сохранить версию","Save version")){_,_->saveManual(false,true)}.show();return}
         super.onBackPressed()
     }
-    override fun onDestroy(){dead=true;previewEpoch++;pageRenderEpoch++;if(::editor.isInitialized)editor.removeCallbacks(draftWrite);previewJob?.cancel(true);previewWorker.shutdownNow();activeCall?.cancel();worker.shutdown();super.onDestroy()}
+    override fun onDestroy(){dead=true;searchJob?.cancel(true);previewEpoch++;pageRenderEpoch++;if(::editor.isInitialized)editor.removeCallbacks(draftWrite);previewJob?.cancel(true);previewWorker.shutdownNow();activeCall?.cancel();worker.shutdown();super.onDestroy()}
 }

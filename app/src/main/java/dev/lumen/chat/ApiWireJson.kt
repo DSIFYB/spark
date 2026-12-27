@@ -92,6 +92,7 @@ internal object ApiWireJson {
     private enum class ImagePath { NONE, ROOT, DATA, ITEM, BASE64 }
     private class Scanner(private val text: String,private val captureImage:Boolean=false) {
         private var at = 0
+        private var values=0
         var imageRange:IntRange?=null
             private set
 
@@ -155,7 +156,8 @@ internal object ApiWireJson {
         }
 
         private fun value(depth: Int,path:ImagePath=ImagePath.NONE) {
-            require(depth <= MAX_DEPTH)
+            // Bound object graph expansion before JSONTokener allocates arrays/maps.
+            require(depth <= MAX_DEPTH && ++values<=120_000)
             whitespace()
             when (peek()) {
                 '{' -> readObject(depth,path)

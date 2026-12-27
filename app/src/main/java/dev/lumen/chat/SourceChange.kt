@@ -39,6 +39,7 @@ internal object DocumentFind {
         var total=0
         var offset=0
         while(offset<text.length){
+            if(Thread.currentThread().isInterrupted)return null
             val pos=text.indexOf(query,offset,ignoreCase=true)
             if(pos<0)break
             total++
