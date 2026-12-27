@@ -676,11 +676,20 @@ class DocumentEditorActivity:Activity(){
                 val ticket=++searchTicket
                 searchJob?.cancel(true)
                 searchJob=worker.submit{
-                    val attempt=runCatching{DocumentReplacement.prepare(src.format,raw,query,replacement)}
+                    val attempt=try{
+                        Result.success(DocumentReplacement.prepare(src.format,raw,query,replacement))
+                    }catch(_:java.util.concurrent.CancellationException){return@submit}
+                    catch(e:IllegalArgumentException){Result.failure(e)}
+                    catch(e:OutOfMemoryError){Result.failure(e)}
                     main{
                         if(ticket!=searchTicket||!current())return@main
                         val plan=attempt.getOrNull()
-                        if(plan==null){toast(tr("Проверь размер и структуру документа.","Check document size and structure."));return@main}
+                        if(plan==null){
+                            toast(if(attempt.exceptionOrNull() is OutOfMemoryError)
+                                tr("Недостаточно памяти для замены. Черновик не изменён.","Not enough memory to replace text. Draft unchanged.")
+                            else tr("Проверь размер и структуру документа.","Check document size and structure."))
+                            return@main
+                        }
                         if(plan.value==raw){toast(tr("Нет изменений","No changes"));return@main}
                         val diff=SourceChange.between(raw,plan.value)
                         alert().setTitle(tr("Совпадений — ","Matches · ")+plan.count)

@@ -143,30 +143,44 @@ internal object WorkDocumentText {
         }
         val value=out.toString()
         require(value.length<=max){"Текст файла превышает предел $max символов."}
-        if(isDocument)sections(value) // validate actual nonempty sections, no padding pages
+        if(isDocument)scanSections(value,null) // validate actual nonempty sections, no padding pages
         return value
     }
     fun validStored(format:ArtifactFormat,source:String):Boolean=
-        runCatching{normalize(format,source)==source}.getOrDefault(false)
-    /** One explicit break only between nonempty sections. The exact physical page
-     * count depends on wrapping/layout in Word; we never fabricate blank pages. */
-    fun sections(source:String):List<String>{
+        try{normalize(format,source)==source}catch(_:IllegalArgumentException){false}
+
+    /** Validation needs only the current section's nonblank flag. Export also
+     * reconstructs the original LF-normalised sections without retaining lines. */
+    private fun scanSections(source:String,output:MutableList<String>?){
         if(!source.contains(PAGE_BREAK)){
             require(source.isNotBlank()){"В документе нет текста."}
-            return listOf(source)
+            output?.add(source)
+            return
         }
-        val sections=ArrayList<String>()
-        val chunk=ArrayList<String>()
+        val chunk=if(output!=null)StringBuilder() else null
+        var breaks=0
+        var nonblank=false
+        var first=true
         for(line in source.lineSequence()){
             if(line.trim()==PAGE_BREAK){
-                require(chunk.any{it.isNotBlank()}&&sections.size<149){"Некорректные разрывы страниц: нужны непустые разделы."}
-                sections.add(chunk.joinToString("\n"));chunk.clear()
-            }else chunk.add(line)
+                require(nonblank&&breaks<149){"Некорректные разрывы страниц: нужны непустые разделы."}
+                output?.add(chunk.toString())
+                chunk?.setLength(0)
+                breaks++
+                first=true
+                nonblank=false
+            }else{
+                if(!first)chunk?.append('\n')
+                chunk?.append(line)
+                first=false
+                if(!nonblank)nonblank=line.isNotBlank()
+            }
         }
-        require(chunk.any{it.isNotBlank()}){"После разрыва страницы нет текста."}
-        sections.add(chunk.joinToString("\n"))
-        return sections
+        require(nonblank){"После разрыва страницы нет текста."}
+        output?.add(chunk.toString())
     }
+    fun sections(source:String):List<String> = ArrayList<String>().also{scanSections(source,it)}
+
 }
 
 /** One validated source plan per export. The file is still independently

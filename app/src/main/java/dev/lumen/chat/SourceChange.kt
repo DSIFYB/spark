@@ -29,6 +29,40 @@ internal data class SourceChange(val line:Int,val removed:String,val added:Strin
     }
 }
 
+private fun checkSearchActive(){
+    if(Thread.currentThread().isInterrupted)throw java.util.concurrent.CancellationException()
+}
+
+/** Scan the same editable ranges for find and replace. Keep absolute UTF-16
+ * offsets into the original, including unmodified CR, LF and CRLF bytes. */
+private fun scanMatches(text:String,body:Int,query:String,onHit:(Int)->Unit){
+    var start=body
+    while(start<text.length){
+        checkSearchActive()
+        var end=start
+        while(end<text.length&&text[end]!='\r'&&text[end]!='\n')end++
+        var left=start
+        var right=end
+        while(left<right&&text[left].isWhitespace())left++
+        while(right>left&&text[right-1].isWhitespace())right--
+        val marker=WorkDocumentText.PAGE_BREAK
+        if(right-left!=marker.length||!text.startsWith(marker,left)){
+            var pos=start
+            var remaining=0
+            while(pos<=end-query.length){
+                if(remaining--==0){checkSearchActive();remaining=255}
+                if(text.regionMatches(pos,query,0,query.length,ignoreCase=true)){
+                    onHit(pos)
+                    pos+=query.length
+                }else pos++
+            }
+        }
+        start=end+1
+        if(start<text.length&&text[end]=='\r'&&text[start]=='\n')start++
+    }
+    checkSearchActive()
+}
+
 internal object DocumentFind {
     data class Hit(val start:Int,val number:Int,val total:Int)
     fun next(text:String,query:String,from:Int):Hit?{
@@ -37,16 +71,15 @@ internal object DocumentFind {
         var selected=-1
         var number=0
         var total=0
-        var offset=0
-        while(offset<text.length){
-            if(Thread.currentThread().isInterrupted)return null
-            val pos=text.indexOf(query,offset,ignoreCase=true)
-            if(pos<0)break
-            total++
-            if(first<0)first=pos
-            if(selected<0 && pos>=from){selected=pos;number=total}
-            offset=pos+query.length
-        }
+        // An unfinished directive must remain searchable while editing.
+        val body=try{DocxLayoutDirective.decode(text).bodyOffset}catch(_:IllegalArgumentException){0}
+        try{
+            scanMatches(text,body,query){pos->
+                total++
+                if(first<0)first=pos
+                if(selected<0 && pos>=from){selected=pos;number=total}
+            }
+        }catch(_:java.util.concurrent.CancellationException){return null}
         return when{
             first<0->null
             selected<0->Hit(first,1,total)
@@ -55,7 +88,6 @@ internal object DocumentFind {
     }
 }
 
-/** Literal, single-line replacement. Keep style directives and page boundaries intact. */
 internal data class DocumentReplacement(val value:String,val count:Int){
     companion object{
         fun prepare(format:ArtifactFormat,raw:String,query:String,replacement:String):DocumentReplacement{
@@ -63,34 +95,25 @@ internal data class DocumentReplacement(val value:String,val count:Int){
             require((query+replacement).none{it=='\n'||it=='\r'})
             val limit=WorkDocumentText.MAX_DOCUMENT_CHARS
             require(raw.length<=limit)
+            checkSearchActive()
             val layout=DocxLayoutDirective.decode(raw)
             val result=StringBuilder(raw.length)
-            result.append(raw,0,layout.bodyOffset)
+            var copied=0
             var count=0
-            var start=layout.bodyOffset
-            while(start<raw.length){
-                if(Thread.currentThread().isInterrupted)throw java.util.concurrent.CancellationException()
-                val end=raw.indexOf('\n',start).let{if(it<0)raw.length else it}
-                val line=raw.substring(start,end)
-                if(line.trim()==WorkDocumentText.PAGE_BREAK)result.append(line)
-                else{
-                    var offset=0
-                    while(offset<line.length){
-                        val hit=line.indexOf(query,offset,ignoreCase=true)
-                        if(hit<0)break
-                        result.append(line,offset,hit).append(replacement)
-                        require(result.length<=limit)
-                        count++;offset=hit+query.length
-                    }
-                    result.append(line,offset,line.length)
-                }
-                if(end<raw.length)result.append('\n')
-                start=end+1
+            scanMatches(raw,layout.bodyOffset,query){hit->
+                require(result.length+hit-copied+replacement.length<=limit)
+                result.append(raw,copied,hit).append(replacement)
+                copied=hit+query.length
+                count++
             }
-            val value=result.toString()
+            require(result.length+raw.length-copied<=limit)
+            val value=result.append(raw,copied,raw.length).toString()
             require(WorkDocumentText.validStored(format,value))
             require(DocxLayoutDirective.decode(value).bodyOffset==layout.bodyOffset)
-            require(WorkDocumentText.sections(value).size==WorkDocumentText.sections(raw).size)
+            // Existing marker lines are never touched. Reject new ones as well.
+            fun breaks(s:String)=s.lineSequence().count{it.trim()==WorkDocumentText.PAGE_BREAK}
+            require(breaks(value)==breaks(raw))
+            checkSearchActive()
             return DocumentReplacement(value,count)
         }
     }
