@@ -30,14 +30,42 @@ internal object ProjectArchive {
     }
 
     fun verify(bytes:ByteArray,files:List<CodingWorkspace.FileInfo>){
+        // ZipInputStream alone accepts an archive truncated after the local records.
+        // Our writer uses a single disk, UTF-8 filenames and no archive comment.
+        val end=bytes.size-22
+        val buf=java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        fun u16(at:Int)=buf.getShort(at).toInt() and 65535
+        check(end>=0 && buf.getInt(end)==0x06054b50 && buf.getInt(end+4)==0 && u16(end+20)==0)
+        check(u16(end+8)==files.size && u16(end+10)==files.size)
+        var at=buf.getInt(end+16)
+        check(at in 0..end && buf.getInt(end+12)==end-at)
+        val block=ByteArray(8192)
+        val digest=java.security.MessageDigest.getInstance("SHA-256")
         java.util.zip.ZipInputStream(bytes.inputStream()).use{input->
             for(file in files){
-                check(input.nextEntry?.name==file.path)
-                val data=ByteArray(file.sizeBytes)
-                java.io.DataInputStream(input).readFully(data)
-                check(input.read()==-1 && CodingWorkspace.sha256(data)==file.sha256)
+                check(at<=end-46 && buf.getInt(at)==0x02014b50)
+                val size=u16(at+28)
+                val next=at+46+size+u16(at+30)+u16(at+32)
+                check(next<=end && String(bytes,at+46,size,Charsets.UTF_8)==file.path)
+                val local=buf.getInt(at+42)
+                check(local>=0 && local<=at-30 && buf.getInt(local)==0x04034b50)
+                check(u16(local+26)==size && local+30+size<=at && String(bytes,local+30,size,Charsets.UTF_8)==file.path)
+                val entry=checkNotNull(input.nextEntry)
+                check(entry.name==file.path)
+                var count=0
+                while(true){
+                    val n=input.read(block)
+                    if(n<0)break
+                    count+=n
+                    check(count<=file.sizeBytes)
+                    digest.update(block,0,n)
+                }
+                check(count==file.sizeBytes && CodingWorkspace.hexDigest(digest.digest())==file.sha256)
+                check(buf.getInt(at+24)==count && buf.getInt(at+16)==entry.crc.toInt() &&
+                    buf.getInt(at+20)==entry.compressedSize.toInt() && u16(at+10)==entry.method)
+                at=next
             }
-            check(input.nextEntry==null)
+            check(at==end && input.nextEntry==null)
         }
     }
 

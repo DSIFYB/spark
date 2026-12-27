@@ -15,15 +15,24 @@ internal object GameSignature {
     private fun int(n:Int)=ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(n).array()
     private fun long(n:Int)=ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(n.toLong()).array()
     private fun sized(data:ByteArray)=int(data.size)+data
-    private fun sha(data:ByteArray)=MessageDigest.getInstance("SHA-256").digest(data)
-
-    private fun digest(vararg parts:ByteArray):ByteArray {
+    private fun digest(zip:ByteArray,offset:Int,end:Int):ByteArray {
         val chunks=java.io.ByteArrayOutputStream()
-        for(part in parts)for(offset in part.indices step 1048576){
-            val bytes=part.copyOfRange(offset,minOf(offset+1048576,part.size))
-            chunks.write(sha(byteArrayOf(0xa5.toByte())+sized(bytes)))
+        val md=MessageDigest.getInstance("SHA-256")
+        fun section(start:Int,limit:Int){
+            for(pos in start until limit step 1048576){
+                val size=minOf(limit-pos,1048576)
+                md.update(0xa5.toByte())
+                md.update(int(size))
+                md.update(zip,pos,size)
+                chunks.write(md.digest())
+            }
         }
-        return sha(byteArrayOf(0x5a)+int(chunks.size()/32)+chunks.toByteArray())
+        section(0,offset)
+        section(offset,end)
+        section(end,zip.size)
+        md.update(0x5a.toByte())
+        md.update(int(chunks.size()/32))
+        return md.digest(chunks.toByteArray())
     }
 
     fun sign(zip:ByteArray,key:PrivateKey,certificate:X509Certificate):ByteArray{
@@ -35,9 +44,7 @@ internal object GameSignature {
         require(fields.getInt(8)==0x00030003)
         val offset=fields.getInt(16)
         require(offset in 1 until end && fields.getInt(12)==end-offset)
-        val body=zip.copyOfRange(0,offset)
-        val directory=zip.copyOfRange(offset,end)
-        val hash=digest(body,directory,eocd)
+        val hash=digest(zip,offset,end)
         val data=sized(sized(int(RSA_SHA256)+sized(hash)))+sized(sized(certificate.encoded))+int(0)
         val signature=Signature.getInstance("SHA256withRSA").run{
             initSign(key);update(data);sign()
@@ -51,6 +58,7 @@ internal object GameSignature {
         val size=long(pair.size+32)
         val block=size+long(pair.size)+pair+size+"APK Sig Block 42".toByteArray()
         fields.putInt(16,offset+block.size)
-        return body+block+directory+eocd
+        return ByteBuffer.allocate(zip.size+block.size)
+            .put(zip,0,offset).put(block).put(zip,offset,end-offset).put(eocd).array()
     }
 }

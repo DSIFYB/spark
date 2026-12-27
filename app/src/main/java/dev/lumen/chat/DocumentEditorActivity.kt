@@ -248,6 +248,12 @@ class DocumentEditorActivity:Activity(){
         filename=label("",18f,ink,true).apply{typeface=SparkTypography.title(this@DocumentEditorActivity);maxLines=if(resources.configuration.fontScale>1.3f)2 else 1;ellipsize=TextUtils.TruncateAt.END;setPaddingRelative(dp(4),dp(2),dp(6),dp(2))}
         head.addView(filename,LinearLayout.LayoutParams(0,-2,1f))
         versionButton=action("v1"){showVersions()}.apply{contentDescription=tr("Версии документа","Document versions");background=tap(soft)}
+        head.addView(android.widget.ImageButton(this).apply{
+            setImageResource(android.R.drawable.ic_menu_search)
+            setColorFilter(ink);background=tap(bg)
+            contentDescription=tr("Найти в тексте","Find in text")
+            setOnClickListener{findText()}
+        },LinearLayout.LayoutParams(dp(48),dp(48)))
         head.addView(versionButton,LinearLayout.LayoutParams(-2,-2))
         root.addView(head,ww())
         val tabs=row()
@@ -643,6 +649,40 @@ class DocumentEditorActivity:Activity(){
         paperHost.addView(label(tr("Открываю страницу…","Opening page…"),13f,muted),ww())
         message=if(number==1)tr("Исходник не изменяется","Original is unchanged") else tr("Версия v$number","Version v$number");renderState();queuePreview()
     }
+    private var lastQuery=""
+    private var searchTicket=0
+    private fun findText(){
+        if(!editable())return
+        val field=EditText(this).apply{
+            setSingleLine(true);filters=arrayOf(InputFilter.LengthFilter(128))
+            hint=tr("Слово или фраза","Word or phrase")
+            setText(lastQuery);selectAll()
+        }
+        alert().setTitle(tr("Поиск по тексту","Find in text")).setView(field)
+            .setNegativeButton(tr("Отмена","Cancel"),null)
+            .setPositiveButton(tr("Найти далее","Find next")){_,_->
+                val query=field.text.toString()
+                if(query.isBlank()||!editable())return@setPositiveButton
+                val from=if(query==lastQuery)editor.selectionEnd else 0
+                lastQuery=query
+                val raw=text()
+                val stamp=revision
+                val ticket=++searchTicket
+                worker.execute{
+                    val hit=DocumentFind.next(raw,query,from)
+                    main{
+                        if(ticket!=searchTicket||stamp!=revision||!editable()||text()!=raw)return@main
+                        if(hit==null){toast(tr("Совпадений нет","No matches"));return@main}
+                        switchMode(false)
+                        editor.requestFocus()
+                        editor.setSelection(hit.start,hit.start+query.length)
+                        editor.bringPointIntoView(hit.start)
+                        toast(tr("Совпадение ","Match ")+hit.number+" / "+hit.total)
+                    }
+                }
+            }.show()
+    }
+
     private fun showVersions(){
         if(!editable())return;val h=history?:return
         val names=listOf(tr("v1 · Исходный документ","v1 · Original"))+h.versions.map{"v${it.number} · "+if(it.kind==DocumentEditKind.MODEL)tr("ИИ из v${it.parent}","AI edit from v${it.parent}") else tr("Правка из v${it.parent}","Edit from v${it.parent}")}

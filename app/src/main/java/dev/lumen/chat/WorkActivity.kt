@@ -2646,7 +2646,7 @@ internal class WorkController(private val host:Activity,private val attachConten
     }
 
     private fun codingDigest(bytes:ByteArray):String =
-        java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){((it.toInt()and 255)+256).toString(16).substring(1)}
+        CodingWorkspace.sha256(bytes)
 
     private fun openCodingSource(task:WorkTask,path:String,expectedSha256:String?=null,problemLine:Int?=null){
         disk.execute{

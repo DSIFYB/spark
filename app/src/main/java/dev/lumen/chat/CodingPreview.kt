@@ -6,6 +6,7 @@ package dev.lumen.chat
 internal object CodingPreview {
     data class Result(val html:String,val warnings:List<String>,val problemLines:List<Int> = emptyList())
     private const val MAX_RESOURCES=16
+    private val scheduledScript=Regex("""(?i)\s(?:async|defer)(?=\s|=|/?>)""")
     private val tags=Regex("""(?is)<!--.*?-->|<script\b[^>]*>.*?</script\s*>|<style\b[^>]*>.*?</style\s*>|<link\b[^>]*>""")
     private val attributes=Regex("""(?i)([a-z][a-z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""")
     private val relative=Regex("""[\p{L}\p{M}\p{N}_. -]+(?:/[\p{L}\p{M}\p{N}_. -]+){0,7}""")
@@ -13,7 +14,7 @@ internal object CodingPreview {
         require(path.endsWith(".html",true)||path.endsWith(".htm",true)){"Select an HTML file."}
         val sourceBytes=workspace.readBytes(path,check)
         if(expectedSha256!=null){
-            val actual=java.security.MessageDigest.getInstance("SHA-256").digest(sourceBytes).joinToString(""){"%02x".format(it.toInt() and 255)}
+            val actual=CodingWorkspace.sha256(sourceBytes)
             require(expectedSha256==actual){"The selected HTML file has changed."}
         }
         val raw=String(sourceBytes,Charsets.UTF_8)
@@ -52,6 +53,11 @@ internal object CodingPreview {
             val link=text.startsWith("<link",true)&&attr("rel")?.split(Regex("\\s+"))?.any{it.equals("stylesheet",true)}==true
             val script=text.startsWith("<script",true)&&attrs.containsKey("src")
             val replacement=when {
+                script && attr("src").isNullOrBlank() ||
+                    link && attr("href").isNullOrBlank() ||
+                    text.startsWith("<link",true) && (attrs["rel"]?.size?:0)>1 -> {
+                    warn("Missing or ambiguous resource attribute.");text
+                }
                 link->{
                     val ref=attr("href");val content=ref?.let{readLocal(it,".css")}
                     if(content==null)text else if(content.contains("</style",true)){warn("Unsupported CSS source was not bundled.");text}
@@ -63,7 +69,7 @@ internal object CodingPreview {
                 script->{
                     val type=attr("type")?.lowercase(java.util.Locale.ROOT)
                     val body=text.substringAfter('>').let{v->val closing=v.lastIndexOf("</script",ignoreCase=true);if(closing<0)v else v.substring(0,closing)}
-                    val scheduled=Regex("(?i)\\s(?:async|defer)(?=\\s|=|/?>)").containsMatchIn(opening)
+                    val scheduled=scheduledScript.containsMatchIn(opening)
                     if(type!=null&&type !in setOf("","application/javascript","text/javascript")||body.isNotBlank()||scheduled){
                         warn("Module, async or defer script was not bundled; use a classic script at the end of the body.");text
                     }else {

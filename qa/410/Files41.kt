@@ -6,6 +6,23 @@ import java.util.concurrent.CancellationException
 fun main(args:Array<String>){
     val out=File(args[0])
     SmokeHost(quickJsWorker=File(args[1])).use{h->
+        val hay="Тест + тест + ТЕСТ"
+        check(DocumentFind.next(hay,"тест",4)==DocumentFind.Hit(7,2,3))
+        check(DocumentFind.next(hay,"тест",hay.length)==DocumentFind.Hit(0,1,3))
+        check(DocumentFind.next(hay,"+",0)==DocumentFind.Hit(5,1,2))
+        check(DocumentFind.next(hay,"",0)==null&&DocumentFind.next(hay,"нет",0)==null)
+        val longEmoji="a".repeat(799)+"😊"+"b".repeat(100)+"😃"+"c".repeat(799)
+        val clipped=SourceChange.between("",longEmoji).preview()
+        check(clipped.toByteArray().decodeToString()==clipped)
+        val samples=listOf("","x","😃","😊","a\n","\n","аб","a😊a","a😃a","a😊b")
+        for(left in samples)for(right in samples){
+            val prefix=left.commonPrefixWith(right)
+            val a=left.substring(prefix.length)
+            val b=right.substring(prefix.length)
+            val end=a.commonSuffixWith(b).length
+            check(SourceChange.between(left,right)==SourceChange(1+prefix.count{it=='\n'},a.dropLast(end),b.dropLast(end)))
+        }
+        println("PASS document find, wrap, literal symbols, clipped Unicode and 100 change pairs")
         val style=PageStyle("serif",14,25,150,true)
         check(style.header()=="[SPARK_PAGE serif 14 25 150 1]\n")
         for(side in listOf("left","center","right"))for(cover in listOf(true,false)){
@@ -87,6 +104,10 @@ fun main(args:Array<String>){
         val files=CodingWorkspace(base,id)
         val fixture=File("qa/410/web")
         files.write("index.html",File(fixture,"index.html").readText())
+        val invalid=CodingWorkspace(base,newLocalId())
+        invalid.write("index.html","""<script src="first.js" src="second.js"></script>""")
+        check(CodingPreview.bundle(invalid,"index.html").problemLines==listOf(1))
+        check(CodingTerminal.run(invalid,"check-web index.html").exitCode!=0)
         val command="check-web index.html"
         check(CodingPreview.bundle(files,"index.html").problemLines==listOf(4,11))
         check(CodingTerminal.run(files,command).exitCode!=0)
@@ -123,6 +144,12 @@ fun main(args:Array<String>){
         File(out,"ids.txt").writeText(open.offlineProjectId+"\n"+other.offlineProjectId+"\n")
         val archived=File(out,"Game.zip").readBytes()
         ProjectArchive.verify(archived,open.list())
+        val central=java.nio.ByteBuffer.wrap(archived).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(archived.size-6)
+        for(broken in listOf(archived.copyOf(archived.size-1),archived.copyOf(central),
+            archived.clone().apply{this[central+46]=0},archived.clone().apply{this[central+16]=(this[central+16].toInt() xor 1).toByte()})){
+            check(runCatching{ProjectArchive.verify(broken,open.list())}.isFailure)
+        }
+        println("PASS duplicate HTML resource rejected and truncated or altered ZIP directory rejected")
         check(runCatching{ProjectArchive.verify(archived,open.list().dropLast(1))}.isFailure)
         check(runCatching{ProjectArchive.verify(archived,open.list().map{it.copy(sha256="0".repeat(64))})}.isFailure)
         check(runCatching{ProjectArchive.verify(archived.copyOf(22),open.list())}.isFailure)

@@ -450,8 +450,8 @@ internal class CodingWorkspace(private val privateBase:File, private val convers
                 p.substringBefore('.') in setOf("credentials","credential","secrets","secret","id_rsa","id_ed25519","id_dsa","id_ecdsa")||
                 p.substringAfterLast('.',"") in setOf("pem","key","jks","keystore","p12","pfx","kdbx")
         }
-        fun sha256(bytes:ByteArray):String {
-            val hash=MessageDigest.getInstance("SHA-256").digest(bytes)
+        fun sha256(bytes:ByteArray)=hexDigest(MessageDigest.getInstance("SHA-256").digest(bytes))
+        fun hexDigest(hash:ByteArray):String {
             val hex="0123456789abcdef"
             return buildString(hash.size*2){for(b in hash){val n=b.toInt()and 255;append(hex[n ushr 4]);append(hex[n and 15])}}
         }
